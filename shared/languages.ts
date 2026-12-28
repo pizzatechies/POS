@@ -100,6 +100,7 @@ worth|zenye thamani ya|d’une valeur de|por valor de|no valor de|بقيمة
 owes|anadaiwa|doit|debe|deve|مدين بـ
 Credit limit|Kikomo cha deni|Limite de crédit|Límite de crédito|Limite de crédito|حد الائتمان
 Cash received|Pesa iliyopokelewa|Espèces reçues|Efectivo recibido|Dinheiro recebido|النقد المستلم
+That looks like a barcode, not cash. Type the cash you received.|Hiyo inaonekana kuwa msimbo wa bidhaa, si pesa. Andika pesa uliyopokea.|Cela ressemble à un code-barres, pas à des espèces. Tapez le montant reçu.|Eso parece un código de barras, no efectivo. Escriba el efectivo recibido.|Isso parece um código de barras, não dinheiro. Escreva o valor recebido.|يبدو هذا باركود وليس نقدًا. اكتب النقد المستلم.
 Payment code|Msimbo wa malipo|Code du paiement|Código de pago|Código do pagamento|رمز الدفع
 For example the M-Pesa code. You can leave it empty.|Kwa mfano msimbo wa M-Pesa. Unaweza kuacha wazi.|Par exemple le code M-Pesa. Vous pouvez le laisser vide.|Por ejemplo, el código de M-Pesa. Puede dejarlo vacío.|Por exemplo, o código M-Pesa. Pode deixar vazio.|مثل رمز M-Pesa. يمكنك تركه فارغًا.
 Change|Chenji|Monnaie|Cambio|Troco|الباقي

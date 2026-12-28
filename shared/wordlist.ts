@@ -583,6 +583,7 @@ export const WORDS: string[] = [
  "That is more than the customer owes.",
  "That is too large.",
  "That item is not on the sale.",
+ "That looks like a barcode, not cash. Type the cash you received.",
  "That payment type is turned off.",
  "That PIN is not right.",
  "That product is no longer sold.",

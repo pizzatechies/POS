@@ -44,7 +44,7 @@ flow('sale', async (u) => {
   await u.setup(); assert.match(await page.locator('footer').innerText(), /Powered by Pizza Technologies/); assert.ok(await page.locator('footer img').evaluate((i) => i.complete && i.naturalWidth > 0), 'the logo loads');
   await u.scan('6161100100015'); await u.scan('6161100100015'); await u.scan('3*6161100400025'); await page.locator('.tile', { hasText: 'Bananas' }).click(); await u.dlg().getByLabel(/Weight/).fill('1.25'); await u.btn('Add to sale').click();
   await u.total(12000 + 57000 + 16250); await u.shot('02-till');
-  await page.keyboard.press('F9'); await u.openTill(); await u.dlg().getByText('To pay').waitFor(); await u.dlg().getByRole('button', { name: '1,000.00' }).click(); await u.shot('03-pay');
+  await page.keyboard.press('F9'); await u.openTill(); await u.dlg().getByText('To pay').waitFor(); await u.dlg().getByLabel('Cash received').fill('6161100100015'); await page.keyboard.press('Enter'); await u.dlg().getByText('looks like a barcode').waitFor(); await u.dlg().getByRole('button', { name: '1,000.00' }).click(); await u.shot('03-pay');
   await u.btn('Finish sale').click(); await u.dlg().getByText('Sale done').waitFor(); assert.match(await u.dlg().innerText(), /147\.00/); await page.waitForFunction(() => window.printed === 1); assert.match(await page.evaluate(() => window.lastPrint), /Bananas/); await u.shot('04-done');
   await u.btn('Next customer').click(); await u.total(0);
   await u.scan('6161100600036'); await u.btn('Discount').first().click(); await u.dlg().getByRole('button', { name: '10%' }).click(); await u.total(35100);

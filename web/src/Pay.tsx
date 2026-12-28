@@ -12,6 +12,8 @@ export function Pay({ cart, method, onClose, onDone, onPrices }: { cart: Cart; m
   const m = methods.find((x) => x.id === how) ?? methods[0], left = totals.total - parts.reduce((a, p) => a + p.amount, 0), isCash = m.kind === 'cash', due = isCash ? cashRound(left, s.cashRounding) : left;
   const most = m.kind === 'points' ? Math.min(left, (cart.customer?.points ?? 0) * s.points.value) : m.kind === 'account' ? Math.min(left, Math.max(0, cart.customer!.credit_limit - cart.customer!.balance)) : due;
   const amount = typed ?? most, full = amount >= due, change = isCash ? amount - due : 0;
+  // A scanner types its digits into whatever box is open. No one hands over ten times the bill in millions.
+  const scanned = isCash && amount > due * 10 && amount >= 1e6 * 10 ** s.decimals;
   useEffect(() => { setTyped(null); setRef(''); }, [how, parts.length]);
 
   const finish = async (last?: Part) => {
@@ -29,7 +31,7 @@ export function Pay({ cart, method, onClose, onDone, onPrices }: { cart: Cart; m
   };
   const go = (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (busy) return;
+    if (busy || scanned) return;
     if (totals.total === 0) return void finish({ method: how, amount: 0 });
     if (amount <= 0) return;
     if (full) return void finish({ method: how, amount: due, ...(isCash ? { tendered: amount } : {}), ref: ref || undefined });
@@ -46,8 +48,9 @@ export function Pay({ cart, method, onClose, onDone, onPrices }: { cart: Cart; m
     <Field label={isCash ? t('Cash received') : t('Amount')}><MoneyInput key={`${how}${parts.length}`} autoFocus value={amount} onChange={(v) => setTyped(v ?? 0)} /></Field>
     {notes.length > 1 && <div className="keys">{notes.map((n) => <button key={n} type="button" className="btn" style={{ flexBasis: 84 }} onClick={() => { setTyped(n); }}>{plain(n)}</button>)}</div>}
     {m.askRef && <Field label={t('Payment code')} hint={t('For example the M-Pesa code. You can leave it empty.')}><input value={ref} autoCapitalize="characters" onChange={(e) => setRef(e.target.value)} /></Field>}
-    {isCash && change > 0 && <p className="note good">{t('Change')}: <b className="num">{cash(change)}</b></p>}
-    <button className="btn main big" disabled={busy || (amount <= 0 && totals.total > 0) || (!isCash && amount > due)}>{busy ? t('Working') : full ? t('Finish sale') : `${t('Take')} ${cash(amount)}`}</button>
+    {scanned && <p className="note bad">{t('That looks like a barcode, not cash. Type the cash you received.')}</p>}
+    {isCash && change > 0 && !scanned && <p className="note good">{t('Change')}: <b className="num">{cash(change)}</b></p>}
+    <button className="btn main big" disabled={busy || scanned || (amount <= 0 && totals.total > 0) || (!isCash && amount > due)}>{busy ? t('Working') : full ? t('Finish sale') : `${t('Take')} ${cash(amount)}`}</button>
   </form></Dialog>;
 }
 

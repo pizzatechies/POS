@@ -49,3 +49,18 @@ between branches, a cloud dashboard, restaurant tables and kitchen tickets, eTIM
 
 ## Builder's calls
 TypeScript throughout; Node's built-in SQLite; React; Electron. Typeface Archivo, bundled so it works offline.
+
+## Measured with 10,000,000 products
+
+`npm run bench 10000000` on a 4-core Linux machine, 28 December 2026, on the real schema and import path.
+
+| Action | Typical | Slowest 1% |
+| --- | --- | --- |
+| Scan a barcode | 0.02 ms | 0.07 ms |
+| Search, first letters | 0.37 ms | 2.22 ms |
+| Search, two words | 50 ms | 89 ms |
+| Search, three words | 67 ms | 124 ms |
+| Open a category | 0.35 ms | 0.71 ms |
+| Finish a 20-item sale | 3.1 ms | 22 ms |
+
+Import took 9 minutes with 0 rows skipped, other tills waited at most 1.3 seconds during it, the database is 1.83 GB, and the app used 244 MB of memory.
