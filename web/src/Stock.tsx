@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { qtyText, toQty } from '../../shared/format.ts';
 import { api, Dialog, Field, MoneyInput, useCore, useLoad, type Row } from './core.tsx';
 import { MOVES, usePaged } from './Products.tsx';
@@ -31,7 +31,8 @@ function Delivery({ onClose, onDone }: { onClose: () => void; onDone: () => void
     if (!r) return;
     at.current = r.product.id; setLines((l) => (l.some((x) => x.p.id === r.product.id) ? l.map((x) => (x.p.id === r.product.id ? { ...x, qty: qtyText((toQty(x.qty) ?? 0) + r.qty) } : x)) : [...l, { p: r.product, qty: qtyText(r.qty), cost: r.product.cost }]));
   }); });
-  useEffect(() => { if (!at.current) return; const box = table.current?.querySelector<HTMLInputElement>(`[data-p="${at.current}"]`); at.current = 0; box?.focus(); box?.select(); }, [lines]);
+  // In the same step that shows the count, so the first digit typed is never lost on a slow computer.
+  useLayoutEffect(() => { if (!at.current) return; const box = table.current?.querySelector<HTMLInputElement>(`[data-p="${at.current}"]`); at.current = 0; box?.focus(); box?.select(); }, [lines]);
   const save = async () => { const out = lines.map((l) => ({ productId: l.p.id, qty: toQty(l.qty) ?? 0, cost: l.cost ?? undefined })); if (out.some((l) => l.qty <= 0)) return say('Enter how many arrived for each product.', true); if (await attempt(() => api('POST', '/api/stock/receive', { supplier, note, lines: out }))) { say('Delivery added to stock'); onDone(); } };
   return <Dialog title={t('Receive a delivery')} onClose={onClose} width={760}><div className="form">
     <div className="two"><Field label={t('Supplier')}><input value={supplier} onChange={(e) => setSupplier(e.target.value)} /></Field><Field label={t('Invoice number or note')}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field></div>

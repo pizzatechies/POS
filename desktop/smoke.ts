@@ -28,7 +28,8 @@ export async function smoke(win: BrowserWindow, run: Running, file: string) {
   must(seen.tiles > 10 && seen.by === 'https://pizzatechnologies.dpdns.org/' && seen.text === 'Pizza Technologies' && seen.logo && seen.desktop === 'function', `window: ${JSON.stringify(seen)}`);
   // A USB scanner is a keyboard that types fast: 13 digits and Enter, with the cursor anywhere.
   const cart = async (want: string) => { let now = ''; for (let i = 0; i < 60 && now !== want; i++) { await new Promise((ok) => setTimeout(ok, 100)); now = await win.webContents.executeJavaScript("[...document.querySelectorAll('.cart .line')].map((l) => l.querySelector('.q').textContent + ' ' + l.children[1].textContent).join('; ')"); } if (now !== want) must(false, `scanned: "${now}" instead of "${want}"; ${await win.webContents.executeJavaScript("JSON.stringify({ keys: window.keysSeen, cursor: document.activeElement?.outerHTML.slice(0, 120), hidden: document.hidden, focus: document.hasFocus(), says: [...document.querySelectorAll('[role=alert],[role=status]')].map((x) => x.textContent), screen: document.body.innerText.slice(0, 300) })")}`); };
-  // Real key presses, sent through the browser engine because this window is never shown.
+  // Real key presses. The window has to be on screen, because Linux gives no keys to a hidden one.
+  win.show(); win.focus(); win.webContents.focus(); await new Promise((ok) => setTimeout(ok, 1000));
   const engine = win.webContents.debugger; engine.attach(); await engine.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   // Each key carries the time it was pressed, as the computer gives it, so a slow build machine does not turn a scan into typing.
   let at = 0;

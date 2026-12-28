@@ -69,7 +69,7 @@ flow('office', async (u) => {
 const lines = new WeakMap();
 const gun = async (page, code, end = 'Enter') => {
   if (!lines.has(page)) lines.set(page, { to: await page.context().newCDPSession(page), at: 0 });
-  const line = lines.get(page), keys = [...code, ...(end ? [end] : [])], sent = [];
+  const line = lines.get(page), keys = [...code, ...[end].flat().filter(Boolean)], sent = [];
   // Nobody clicks and scans in the same blink, so let the screen catch up first. Scans one after another get no pause.
   if (Date.now() - line.at > 25) await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(() => setTimeout(ok))))));
   line.at = Math.max(line.at, Date.now());
@@ -93,7 +93,7 @@ flow('scanner', async (u) => {
   // The first answer comes last, and the sale still lists the items in the order they were scanned.
   let slow = 300; await page.route('**/api/scan/**', async (r) => { const ms = slow; slow = 0; await new Promise((ok) => setTimeout(ok, ms)); await r.continue(); }); await gun(page, SUGAR); await gun(page, MILK); await cart(sugar(1), milk(1)); await page.unroute('**/api/scan/**'); await u.btn('Clear sale').click(); await u.dlg().getByRole('button', { name: 'Clear sale' }).click(); await page.locator('dialog[open]').waitFor({ state: 'detached' });
   // Every ending a scanner can send, and an extra Enter that must not open the payment window.
-  await gun(page, MILK); await cart(milk(1)); await gun(page, MILK, 'Tab'); await cart(milk(2)); await gun(page, MILK, ''); await cart(milk(3)); await gun(page, MILK); await page.keyboard.press('Enter'); await cart(milk(4)); assert.equal(await open(), 0);
+  await gun(page, MILK); await cart(milk(1)); await gun(page, MILK, 'Tab'); await cart(milk(2)); await gun(page, MILK, ''); await cart(milk(3)); await gun(page, MILK, ['Enter', 'Enter']); await cart(milk(4)); assert.equal(await open(), 0);
   // Five quick scans while the shop computer answers slowly: none is lost, and the order is kept.
   await page.route('**/api/scan/**', async (r) => { await new Promise((ok) => setTimeout(ok, 80)); await r.continue(); }); for (let i = 0; i < 6; i++) { await gun(page, i % 2 ? SUGAR : MILK); await page.waitForTimeout(20); } await cart(milk(7), sugar(3)); await page.unroute('**/api/scan/**');
   // The cursor on a button, in a half-typed search, and "3*" typed before the scan.
@@ -118,7 +118,7 @@ flow('scanner', async (u) => {
   await u.go('Customers'); await u.btn('New customer').click(); await page.keyboard.type('Wanjiru', { delay: 90 }); await gun(page, 'CARD-7781'); await page.waitForFunction(() => [...document.querySelectorAll('dialog input')].some((i) => i.value === 'CARD-7781')); assert.equal(await u.dlg().getByLabel('Name').inputValue(), 'Wanjiru'); await u.btn('Save customer').click(); await page.getByRole('button', { name: 'Wanjiru' }).waitFor();
   await u.go('Till'); await gun(page, 'CARD-7781'); await page.locator('.who', { hasText: 'Wanjiru' }).waitFor(); await gun(page, '6009876543219'); await cart(sugar(1)); await gun(page, ']E06161100400025'); await cart(sugar(2)); await gun(page, '010616110010001517270101'); await cart(sugar(2), milk(1));
   // Settings: the test page, then a scanner on a cable, which reconnects after it is unplugged.
-  await u.go('Settings'); await page.getByRole('tab', { name: 'Scanner' }).click(); await gun(page, MILK, ''); await page.getByText('The scanner works.').waitFor(); await page.getByText('sends nothing after the code').waitFor(); await gun(page, MILK); await page.getByText('Fresh milk 500ml, ').waitFor(); assert.equal(await page.getByText('sends nothing after the code').count(), 0);
+  await u.go('Settings'); await page.getByRole('tab', { name: 'Scanner' }).click(); await gun(page, MILK, ''); await page.getByText('The scanner works.').waitFor(); await page.getByText('sends nothing after the code').waitFor(); await gun(page, MILK); await page.getByText('Fresh milk 500ml, ').waitFor(); await page.getByText('sends nothing after the code').waitFor({ state: 'detached' });
   await u.btn('Choose the scanner').click(); await page.getByText('Connected. Scan a product').waitFor(); assert.deepEqual(await page.evaluate(() => window.cable.port.log), [{ baudRate: 9600, dataBits: 8, parity: 'none', stopBits: 1 }]); await u.wide(); await u.shot('63-scanner'); await page.evaluate(() => window.cable.send('61611004')); await page.evaluate(() => window.cable.send('00025\r\n')); await page.getByText('Sugar 1kg, ').waitFor();
   heard = await beeps(); await u.go('Reports'); await page.getByRole('heading', { name: 'Reports' }).waitFor(); await page.evaluate((c) => window.cable.send(`${c}\r`), MILK); await page.getByText('Open the till to sell it').waitFor(); assert.equal(await beeps(), heard + 1);
   await u.go('Till'); await page.locator('.cart .line').first().waitFor(); await page.evaluate((c) => window.cable.send(`${c}\r`), MILK); await cart(sugar(2), milk(2)); await page.evaluate(() => window.cable.pull()); await page.locator('footer', { hasText: 'Scanner not connected' }).waitFor(); await page.waitForFunction(() => window.cable.port.log.length === 2, null, { timeout: 6000 }); await page.locator('footer', { hasText: 'Scanner not connected' }).waitFor({ state: 'detached' }); await page.evaluate((c) => window.cable.send(c), MILK); await cart(sugar(2), milk(3));
