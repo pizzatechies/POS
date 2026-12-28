@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import type { BrowserWindow } from 'electron';
+import { app, type BrowserWindow } from 'electron';
 import type { Running } from '../server/main.ts';
 
 /** Sets up a shop, searches, sells and looks at the real window, all inside the packaged app. Throws if anything is off. */
@@ -27,9 +27,13 @@ export async function smoke(win: BrowserWindow, run: Running, file: string) {
   const seen = await win.webContents.executeJavaScript(`new Promise((ok) => { const end = Date.now() + 15000; const look = () => { const tiles = document.querySelectorAll('.tile').length, by = document.querySelector('.by a'); if ((tiles && by) || Date.now() > end) ok({ tiles, by: by && by.href, text: by && by.textContent, logo: !!document.querySelector('.by img')?.naturalWidth, desktop: typeof window.posDesktop?.print }); else setTimeout(look, 100); }; look(); })`);
   must(seen.tiles > 10 && seen.by === 'https://pizzatechnologies.dpdns.org/' && seen.text === 'Pizza Technologies' && seen.logo && seen.desktop === 'function', `window: ${JSON.stringify(seen)}`);
   // A USB scanner is a keyboard that types fast: 13 digits and Enter, with the cursor anywhere.
-  const cart = async (want: string) => { let now = ''; for (let i = 0; i < 60 && now !== want; i++) { await new Promise((ok) => setTimeout(ok, 100)); now = await win.webContents.executeJavaScript("[...document.querySelectorAll('.cart .line')].map((l) => l.querySelector('.q').textContent + ' ' + l.children[1].textContent).join('; ')"); } if (now !== want) must(false, `scanned: "${now}" instead of "${want}"; ${await win.webContents.executeJavaScript("JSON.stringify({ keys: window.keysSeen, cursor: document.activeElement?.outerHTML.slice(0, 120), hidden: document.hidden, focus: document.hasFocus(), says: [...document.querySelectorAll('[role=alert],[role=status]')].map((x) => x.textContent), screen: document.body.innerText.slice(0, 300) })")}`); };
-  // Real key presses. The window has to be on screen, because Linux gives no keys to a hidden one.
-  win.show(); win.focus(); win.webContents.focus(); await new Promise((ok) => setTimeout(ok, 1000));
+  const cart = async (want: string) => { let now = ''; for (let i = 0; i < 60 && now !== want; i++) { await new Promise((ok) => setTimeout(ok, 100)); now = await win.webContents.executeJavaScript("[...document.querySelectorAll('.cart .line')].map((l) => l.querySelector('.q').textContent + ' ' + l.children[1].textContent).join('; ')"); } if (now !== want) must(false, `scanned: "${now}" instead of "${want}"; drawn after ${drawnAfter} ms, graphics ${graphics}; ${await win.webContents.executeJavaScript("JSON.stringify({ keys: window.keysSeen, cursor: document.activeElement?.outerHTML.slice(0, 120), hidden: document.hidden, focus: document.hasFocus(), says: [...document.querySelectorAll('[role=alert],[role=status]')].map((x) => x.textContent), screen: document.body.innerText.slice(0, 300) })")}`); };
+  // Real key presses. Chromium ignores every key until the window has been drawn once, which takes a while without a graphics card.
+  win.show(); win.focus(); win.webContents.focus();
+  const from = Date.now(), drawn = () => win.webContents.executeJavaScript("performance.getEntriesByType('paint').length > 0");
+  while (!(await drawn()) && Date.now() - from < 40_000) await new Promise((ok) => setTimeout(ok, 100));
+  const drawnAfter = (await drawn()) ? Date.now() - from : 'never', graphics = app.getGPUFeatureStatus().gpu_compositing;
+  await new Promise((ok) => setTimeout(ok, 300));
   const engine = win.webContents.debugger; engine.attach(); await engine.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   // Each key carries the time it was pressed, as the computer gives it, so a slow build machine does not turn a scan into typing.
   let at = 0;
@@ -47,5 +51,5 @@ export async function smoke(win: BrowserWindow, run: Running, file: string) {
   // Scanners on a serial cable: the app must be able to list this computer's ports, even when there are none.
   const list = (await Promise.race([win.webContents.executeJavaScript('window.posDesktop.serial(null)'), new Promise<any>((_, no) => setTimeout(() => no(new Error('Smoke check failed: asking for the serial ports never answered')), 10_000))])).ports as unknown[];
   must(Array.isArray(list), 'serial ports');
-  writeFileSync(file, JSON.stringify({ ok: true, ...seen, keyboardScanner: true, serialPorts: list.length, platform: process.platform, arch: process.arch, electron: process.versions.electron, node: process.versions.node, printers: (await win.webContents.getPrintersAsync()).length }, null, 1));
+  writeFileSync(file, JSON.stringify({ ok: true, ...seen, keyboardScanner: true, serialPorts: list.length, drawnAfter, graphics, platform: process.platform, arch: process.arch, electron: process.versions.electron, node: process.versions.node, printers: (await win.webContents.getPrintersAsync()).length }, null, 1));
 }
