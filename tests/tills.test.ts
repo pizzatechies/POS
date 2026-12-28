@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { addProduct, client, etimsShop, fakeKra, sell, shopServer, uid, until, useKra } from './helpers.ts';
+import { addProduct, client, etimsShop, fakeKra, sell, sendDue, shopServer, uid, until, useKra } from './helpers.ts';
 
 async function joined(shop: any) {
   const till = await shopServer({ setup: null }), { code } = await shop.post('/api/tills/code');
@@ -81,7 +81,7 @@ test("a supermarket's own points system, through an outage", async (t) => {
   assert.deepEqual([got[0].url, got[0].points], ['/v1/cards/88%2F1/spend', 200]);
   down = true; assert.equal((await sell(s, line, 100_000, { customerId: m.id })).status, 200, 'selling goes on');
   assert.equal((await sell(s, line, 100_000, { customerId: m.id, payments: [{ method: 'points', amount: 20_000 }, { method: 'cash', amount: 80_000 }] })).status, 502);
-  await s.run.service.jobs.run(); down = false; s.app.db.run('UPDATE job SET due=0'); await s.run.service.jobs.run(); await s.run.service.jobs.run();
+  await sendDue(s); down = false; s.app.db.run('UPDATE job SET due=0'); await sendDue(s);
   assert.deepEqual(got.slice(1).map((g) => [g.points, g.spent]), [[8, 800], [10, 1000]]); assert.equal(new Set(got.map((g) => g.key)).size, 3); assert.equal(balance, 318);
 });
 test('a till can send a refused receipt to KRA again, its own or the shop computer\'s', async (t) => {

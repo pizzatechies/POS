@@ -42,7 +42,7 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)"
+          find "/lib/modules/$(uname -r)" -name 'dummy_hcd*' -o -name 'g_serial*' -o -name 'cdc-acm*'
           sudo modprobe dummy_hcd && sudo modprobe g_serial && sleep 2
           sudo chmod a+rw /dev/ttyACM0 /dev/ttyGS0 && stty -F /dev/ttyGS0 raw -echo
           echo "POS_SERIAL=/dev/ttyACM0,/dev/ttyGS0" >> "$GITHUB_ENV"

@@ -36,6 +36,9 @@ export async function sell(s: Pick<Shop, 'call'>, lines: any[], total: number, x
 }
 export const until = async (fn: () => any, ms = 8000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('Waited too long for: ' + fn); await new Promise((r) => setTimeout(r, 50)); } };
 
+/** Sends everything that is due, and returns once it is done, whether this call or the app's own timer did it. */
+export const sendDue = (s: Pick<Shop, 'run' | 'app'>) => until(async () => { await s.run.service.jobs.run(); return !s.app.db.get('SELECT 1 FROM job WHERE due<=?', s.app.now()); });
+
 /** Stands in for KRA in tests only. Checks what we send the way the real unit does, and refuses gaps in invoice numbers. */
 export async function fakeKra() {
   const log: { path: string; body: any; headers: any }[] = [], items = new Set<string>();
