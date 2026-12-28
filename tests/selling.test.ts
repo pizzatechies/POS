@@ -104,3 +104,10 @@ test('requests from other websites are refused', async (t) => {
   assert.equal(r.status, 403);
   assert.equal((await fetch(`${s.run.url}/api/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 409);
 });
+test('two taps on Finish at the same moment make one sale and use one receipt number', async (t) => {
+  const s = await shopServer(); t.after(() => s.stop()); const p = await addProduct(s, { tax: 'A' }); await s.post('/api/shift/open', { float: 0 });
+  const { service } = s.run, staff = service.auth.staff(1)!, one = { uid: uid(), lines: [{ productId: p.id, qty: 1000 }], total: 6000, payments: [{ method: 'cash', amount: 6000 }] };
+  const [a, b] = await Promise.all([service.sell(one, staff), service.sell(one, staff)]);
+  assert.equal(a.no, b.no); assert.equal((await s.get(`/api/products/${p.id}`)).stock, 99_000);
+  assert.equal((await sell(s, one.lines, 6000)).data.no, 'T1-000002');
+});

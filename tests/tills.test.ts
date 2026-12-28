@@ -112,3 +112,11 @@ test('after the shop computer goes back to a backup, tills give it their sales a
   await shop.post('/api/products', { ...(await shop.get(`/api/products/${p.id}`)), price: 6500 }); await until(async () => await price() === 6500);
   assert.ok(extra.id);
 });
+test('a till that never hears back sends again, and the sale still counts once', async (t) => {
+  const shop = await shopServer(), p = await addProduct(shop, { tax: 'A' }), till = await joined(shop); t.after(async () => { await till.stop(); await shop.stop(); });
+  await till.post('/api/shift/open', { float: 0 });
+  let lost = 0; till.app.fetch = (async (u: any, o: any) => { const r = await fetch(u, o); if (/push$/.test(String(u)) && lost < 2 && JSON.parse(o.body).sales.length) { lost++; await r.arrayBuffer(); throw new TypeError('connection lost'); } return r; }) as any;
+  assert.equal((await sell(till, [{ productId: p.id, qty: 1000 }], 6000)).status, 200);
+  await until(async () => (await till.get('/api/status')).unsent === 0);
+  assert.equal(lost, 2); assert.equal((await shop.get('/api/sales')).length, 1); assert.equal((await shop.get(`/api/products/${p.id}`)).stock, 99_000);
+});
