@@ -36,7 +36,7 @@ export function Pay({ cart, method, onClose, onDone, onPrices }: { cart: Cart; m
     setParts([...parts, { method: how, amount, ref: ref || undefined }]);
   };
   if (sale) return <Finished sale={sale} onDone={onDone} onSale={setSale} />;
-  const notes = isCash ? [...new Set([due, ...(s.till.quickCash.length ? s.till.quickCash : [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].map((n) => n * 10 ** s.decimals)).map((n) => Math.ceil(due / n) * n)])].sort((a, b) => a - b).slice(0, 6) : [];
+  const notes = isCash ? [...new Set([due, ...(s.till.quickCash.length ? s.till.quickCash : [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].map((n) => n * 10 ** s.decimals)).map((n) => Math.ceil(due / n) * n)])].sort((a, b) => a - b).slice(0, 5) : [];
   return <Dialog title={t('Take payment')} onClose={onClose} width={560}><form className="form" onSubmit={go}>
     <div className="bar"><div className="grow"><span className="soft">{parts.length ? t('Left to pay') : t('To pay')}</span><div className="due">{cash(due)}</div></div></div>
     {parts.map((p, i) => <div className="bar" key={i}><span className="grow">{t(methods.find((x) => x.id === p.method)!.label)}</span><b className="num">{plain(p.amount)}</b><button type="button" className="btn small" onClick={() => setParts(parts.filter((_, n) => n !== i))}>{t('Remove')}</button></div>)}
@@ -62,7 +62,7 @@ export function Finished({ sale, onDone, onSale }: { sale: Row; onDone: () => vo
     {stopped && <p className="note bad">{t('KRA has not signed this receipt yet, so it cannot be given to the customer. Trying again every few seconds.')}</p>}
     {waiting && !stopped && <p className="note">{t('KRA is not answering. An order slip is given now, and the tax receipt can be printed from Sales once KRA signs it.')}</p>}
     {refused && <p className="note bad">{sale.sig_error} {t('The sale is saved. Fix the cause, then send it again from Settings, eTIMS.')}</p>}
-    <div className="bar"><button className="btn main big grow" autoFocus onClick={onDone}>{t('Next customer')}</button>{!stopped && !refused && <><button className="btn big" onClick={() => printSale(sale, core)}>{t('Print')}</button><a className="btn big" target="_blank" rel="noopener" href={shareLink(sale, core)}>WhatsApp</a></>}</div>
+    <div className="bar"><button className="btn main big grow" autoFocus onClick={onDone}>{sale.kind === 'refund' ? t('Done') : t('Next customer')}</button>{!stopped && !refused && <><button className="btn big" onClick={() => printSale(sale, core)}>{t('Print')}</button><a className="btn big" target="_blank" rel="noopener" href={shareLink(sale, core)}>WhatsApp</a></>}</div>
     {!stopped && !refused && <Paper blocks={buildReceipt(sale, s, t)} s={s} />}
   </Dialog>;
 }

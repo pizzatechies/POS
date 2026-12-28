@@ -21,7 +21,7 @@ export function Paper({ blocks, s }: { blocks: Block[]; s: Settings }) {
     return <img key={i} alt="" src={b.k === 'logo' ? s.shop.logo : s.etims.kraLogo} />;
   })}</div>;
 }
-declare global { interface Window { posDesktop?: { print: (x: { printer: string; width: number; height: number }) => Promise<boolean>; printers: () => Promise<{ name: string }[]>; kiosk: (on: boolean) => void } } }
+declare global { interface Window { posDesktop?: { print: (x: { printer: string; width: number; height: number }) => Promise<boolean>; printers: () => Promise<{ name: string }[]>; } } }
 let root: Root | null = null;
 /** Prints on this computer's own printer, quietly in the desktop app and through the print window in a browser. */
 export async function printPaper(blocks: Block[], core: Pick<Core, 's' | 'boot'>) {

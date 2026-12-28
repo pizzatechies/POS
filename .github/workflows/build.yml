@@ -1,0 +1,51 @@
+name: Test and build installers
+on:
+  push: { branches: [main, 'claude/**'] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { ELECTRON_SKIP_BINARY_DOWNLOAD: 1 }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm install -g playwright && playwright install --with-deps chromium
+      - run: npm run test:browser
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, app: 'release/win-unpacked/Pizza POS.exe' }
+          - { os: ubuntu-latest, app: release/linux-unpacked/pizza-pos }
+          - { os: macos-latest, app: 'release/mac-arm64/Pizza POS.app/Contents/MacOS/Pizza POS' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+      - name: Open the packaged app, set up a shop and sell
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "${{ matrix.app }}" --no-sandbox --smoke smoke.json; else "${{ matrix.app }}" --smoke smoke.json; fi
+          cat smoke.json
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Pizza-POS-${{ runner.os }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: error

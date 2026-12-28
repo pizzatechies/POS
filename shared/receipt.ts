@@ -42,7 +42,7 @@ export function buildReceipt(sale: Row, s: Settings, t: (en: string) => string, 
   if (sale.rounding) row(t('Rounding'), amt(sign * sale.rounding));
   row(t('Total'), money(sign * (sale.total + sale.rounding), m), { bold: true, size: 'big' });
   for (const p of sale.payments) {
-    row(p.label + (p.ref ? ` ${p.ref}` : ''), amt(sign * (p.tendered ?? p.amount)));
+    row(t(p.label) + (p.ref ? ` ${p.ref}` : ''), amt(sign * (p.tendered ?? p.amount)));
     if (p.tendered > p.amount) row(t('Change'), amt(p.tendered - p.amount));
   }
   row(t('Number of items'), String(sale.items.length));

@@ -3,6 +3,7 @@ import type { Service } from './service.ts';
 import { hashPin } from './auth.ts';
 import { saveCategory, saveProduct } from './products.ts';
 import { defaults, KENYA_TAXES, type Settings } from '../shared/settings.ts';
+import { wordsFor } from '../shared/words.ts';
 
 const DEMO: [string, string, [string, number, string, number?][]][] = [
   ['Dairy', '#2f7fb8', [['Fresh milk 500ml', 60, '6161100100015'], ['Natural yoghurt 500g', 145, '6161100100022'], ['Butter 250g', 320, '6161100100039'], ['Cheddar cheese', 1250, '10001', 1]]],
@@ -26,7 +27,7 @@ export function setup(v: Service, x: SetupIn) {
   const s: Partial<Settings> = {
     shop: { ...defaults.shop, name: x.shop.trim() }, country: x.country, currency: x.currency, decimals: x.decimals, locale: x.locale, language: x.language, taxInclusive: kenya || x.taxInclusive !== false,
     taxes: kenya ? KENYA_TAXES : [{ code: 'A', name: x.taxName?.trim() || 'Tax', rate }, ...(rate ? [{ code: 'Z', name: 'No tax', rate: 0 }] : [])], defaultTax: kenya ? 'B' : 'A',
-    cashRounding: kenya ? 100 : 1, payments: defaults.payments.map((p) => (kenya && p.id === 'mobile' ? { ...p, label: 'M-Pesa' } : p)), points: { ...defaults.points, earnPer: 100 * unit, value: unit },
+    receipt: { ...defaults.receipt, footer: wordsFor({ language: x.language, words: {} })(defaults.receipt.footer) }, cashRounding: kenya ? 100 : 1, payments: defaults.payments.map((p) => (kenya && p.id === 'mobile' ? { ...p, label: 'M-Pesa' } : p)), points: { ...defaults.points, earnPer: 100 * unit, value: unit },
   };
   app.db.tx(() => {
     app.saveSettings(s);
