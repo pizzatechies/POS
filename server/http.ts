@@ -147,7 +147,7 @@ export function routes(v: Service): Route[] {
   office('POST /api/etims/on', 'settings', (c) => { etims.turnOn(!!c.body.on); return app.settings.etims; });
   office('POST /api/etims/classes', 'settings', async () => ({ count: await etims.loadClasses() }));
   office('GET /api/etims/classes', undefined, (c) => app.db.all('SELECT code,name,tax FROM kra_class WHERE name LIKE ? OR code LIKE ? ORDER BY level DESC, name LIMIT 30', `%${c.q.get('q') ?? ''}%`, `${c.q.get('q') ?? ''}%`));
-  office('GET /api/etims/waiting', 'reports', () => ({ sales: app.db.all("SELECT uid,no,at,total,sig_state,sig_error,invc_no FROM sale WHERE sig_state IN ('pending','rejected') ORDER BY at LIMIT 100"), jobs: waitingJobs(app) }));
+  office('GET /api/etims/waiting', 'reports', () => ({ sales: app.db.all("SELECT uid,no,at,total,sig_state,sig_error,invc_no FROM sale WHERE sig_state IN ('pending','rejected') ORDER BY at LIMIT 100"), jobs: waitingJobs(app), last: app.db.meta('kraInvoice', 0) }));
   on('POST /api/etims/sign/:uid', {}, async (c) => { if (till.active) await till.push(); else await etims.retry(c.p.uid); return S.getSale(app, c.p.uid); });
 
   // Spoken only between a paired till and the shop computer.

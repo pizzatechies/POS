@@ -32,6 +32,7 @@ test('a till sells while the shop computer is off, then everything agrees', asyn
   await until(async () => (await shop.get('/api/member/C-9')).balance === 7000);
   const z = await till.post('/api/shift/close', { counted: 1000 }); assert.equal(z.sales.n, 2);
   await until(async () => (await shop.get('/api/reports/shifts')).some((x: any) => x.till === 'T2' && x.report.counted === 1000));
+  await until(async () => (await till.get('/api/status')).unsent === 0);
   assert.equal((await till.get('/api/reports/summary?from=0')).total, 13000, 'back office through the till');
 });
 test('a sale from one till is refunded at another, once', async (t) => {

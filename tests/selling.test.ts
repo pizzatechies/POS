@@ -52,6 +52,13 @@ test('partial refunds never add up to more than was paid', async (t) => {
   assert.equal(got.reduce((a, r) => a + r.total, 0), 9899); assert.equal(got.reduce((a, r) => a + r.tax, 0), sale.tax);
   assert.equal((await back(1000)).status, 400); assert.equal((await s.get(`/api/products/${p.id}`)).stock, 100_000);
 });
+test('a price that rounds down is still refunded in full', async (t) => {
+  const s = await shopServer(); t.after(() => s.stop());
+  const p = await addProduct(s, { tax: 'B', price: 3334 }); await s.post('/api/shift/open', { float: 0 });
+  const sale = (await sell(s, [{ productId: p.id, qty: 3000, disc: { kind: 'amt', value: 2 } }], 10000, { payments: [{ method: 'card', amount: 10000 }] })).data;
+  let sum = 0; for (let i = 0; i < 3; i++) sum += (await s.post('/api/refund', { uid: uid(), saleUid: sale.uid, lines: [{ n: 1, qty: 1000 }], method: 'card', reason: 'x' })).total;
+  assert.equal(sum, 10000);
+});
 test('points and customer accounts', async (t) => {
   const s = await shopServer(); t.after(() => s.stop());
   const p = await addProduct(s, { tax: 'A', price: 100_000 }); await s.post('/api/shift/open', { float: 0 });

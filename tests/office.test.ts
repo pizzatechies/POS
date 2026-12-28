@@ -33,6 +33,8 @@ test('search, low stock, deliveries and corrections', async (t) => {
   const s = await shopServer(); t.after(() => s.stop());
   const a = await addProduct(s, { name: 'Café Crème 250g', price: 500, cost: 100, stock: 10_000, low: 20_000, sku: 'CF-1' }); await addProduct(s, { name: 'Crème fraîche' });
   assert.deepEqual((await s.get('/api/products?q=cafe%20cre')).rows.map((r: any) => r.id), [a.id]); assert.equal((await s.get('/api/products?q=CF-1')).rows[0].id, a.id); assert.equal((await s.get('/api/products?q=%22%20OR%20*')).rows.length, 0);
+  const names = async (q: string) => (await s.get(`/api/products?q=${encodeURIComponent(q)}`)).rows.map((r: any) => r.name);
+  assert.deepEqual(await names('fraic'), ['Crème fraîche']); assert.deepEqual(await names('CRÈM caf'), ['Café Crème 250g']); assert.deepEqual(await names('cremex'), []); assert.deepEqual(await names('creme'), ['Café Crème 250g', 'Crème fraîche']); assert.deepEqual(await names('250g'), ['Café Crème 250g']);
   assert.equal((await s.get('/api/products?low')).rows.length, 1);
   await s.post('/api/stock/receive', { supplier: 'Mzuri', lines: [{ productId: a.id, qty: 30_000, cost: 200 }] });
   const b = await s.get(`/api/products/${a.id}`); assert.deepEqual([b.stock, b.cost, b.moves[0].supplier], [40_000, 175, 'Mzuri']);

@@ -25,6 +25,7 @@ export function buildReceipt(sale: Row, s: Settings, t: (en: string) => string, 
   text(kra && !signed ? t('Order slip') : refund ? t('Credit note') : kra ? t('Tax invoice') : t('Receipt'), { bold: true });
   if (copy) text('COPY', { bold: true, size: 'huge' });
   if (kra && !signed) text('THIS IS NOT AN OFFICIAL RECEIPT', { bold: true, size: 'huge' });
+  if (signed && sale.sig.qr.includes('etims-sbx')) text('KRA TEST SERVER, NOT VALID FOR TAX', { bold: true });
   if (refund && sale.original) text(sale.original.sig ? `ORIGINAL CU INVOICE NO: ${sale.original.sig.cuId}/${sale.original.sig.rcptNo}` : `${t('Refund of')} ${sale.original.no}`);
   text(s.receipt.header);
   if (sale.buyer_pin) row(t('Buyer PIN'), sale.buyer_pin);

@@ -39,24 +39,26 @@ export const until = async (fn: () => any, ms = 8000) => { const end = Date.now(
 /** Stands in for KRA in tests only. Checks what we send the way the real unit does, and refuses gaps in invoice numbers. */
 export async function fakeKra() {
   const log: { path: string; body: any; headers: any }[] = [], items = new Set<string>();
-  const k = { log, items, down: false, dropReply: false, refuse: '' as string, last: 0, url: '', close: () => server.close(), sales: () => log.filter((l) => /saveTrnsSalesOsdc|saveSales/.test(l.path)).map((l) => l.body), stock: () => log.filter((l) => /insertStockIO|saveStockItems/.test(l.path)).map((l) => l.body) };
+  const k = { log, items, down: false, dropReply: false, refuse: '' as string, last: 0, tellsLast: false, stockLast: 0, url: '', close: () => server.close(), sales: () => log.filter((l) => /saveTrnsSalesOsdc|saveSales/.test(l.path)).map((l) => l.body), stock: () => log.filter((l) => /insertStockIO|saveStockItems/.test(l.path)).map((l) => l.body) };
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     if (k.down) return void req.socket.destroy();
     const body = JSON.parse(raw), path = req.url!, send = (resultCd: string, data: any = null, resultMsg = 'It is succeeded') => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ resultCd, resultMsg, resultDt: '20261228120000', data })); };
     log.push({ path, body, headers: req.headers });
-    if (/selectInit/.test(path)) return send('000', { info: { tin: body.tin, taxprNm: 'TEST MART LTD', sdcId: 'KRACU0100000001', mrcNo: 'WIS01000150', cmcKey: 'secret-cmc-key' } });
+    if (/selectInit/.test(path)) return send('000', { info: { tin: body.tin, taxprNm: 'TEST MART LTD', sdcId: 'KRACU0100000001', mrcNo: 'WIS01000150', cmcKey: 'secret-cmc-key', ...(k.tellsLast ? { lastSaleInvcNo: k.last } : {}) } });
     if (/saveItems?$/.test(path)) { items.add(body.itemCd); return send('000'); }
     if (/selectItem/.test(path)) return send('000', { itemClsList: [{ itemClsCd: '5013170000', itemClsNm: 'Milk', itemClsLvl: 4, taxTyCd: 'A', useYn: 'Y' }] });
     if (/saveTrnsSalesOsdc|saveSales/.test(path)) {
       if (k.refuse) { const m = k.refuse; k.refuse = ''; return send('910', null, m); }
       if (body.itemList.some((i: any) => !items.has(i.itemCd))) return send('910', null, 'Item is not registered');
+      if (body.invcNo < k.last) return send('994', null, 'Overlapped data');
       if (body.invcNo !== k.last + 1 && body.invcNo !== k.last) return send('910', null, `Expected invoice ${k.last + 1}, got ${body.invcNo}`);
       if (k.dropReply) { k.dropReply = false; return void req.socket.destroy(); }
       k.last = body.invcNo;
       return send('000', /saveSales/.test(path) ? { rcptNo: k.last, totRcptNo: k.last, intrlData: 'GZGGIZLYTJSSD7YLYLGIIG6FCY', rcptSign: 'TQZMKL57AGBMSTPO', VSCURcptPbctDate: '20261228150405', sdcId: 'KRACU0400000009', mrcNo: 'W' }
         : { 'curRcptNo ': String(k.last), 'totRcptNo ': String(k.last), intrlData: 'EAHSAV6ECUUXSY6PCCJYAUP6MI', rcptSign: 'QUII27MATATSHFRB', sdcDateTime: '20261228150405' });
     }
+    if (/insertStockIO|saveStockItems/.test(path) && body.sarNo <= k.stockLast) return send('994', null, 'Overlapped data');
     send('000');
   }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
@@ -64,7 +66,7 @@ export async function fakeKra() {
   return k;
 }
 /** Sends the app's KRA traffic to the simulated server. Everything else goes out normally. */
-export function useKra(s: Shop, kra: { url: string }) { s.app.fetch = ((u: any, o: any) => fetch(String(u).replace('https://etims-api-sbx.kra.go.ke/etims-api', kra.url), o)) as any; }
+export function useKra(s: Shop, kra: { url: string }) { s.app.fetch = ((u: any, o: any) => fetch(String(u).replace(/^https:\/\/etims-api(-sbx)?\.kra\.go\.ke\/etims-api/, kra.url), o)) as any; }
 export async function etimsShop(kra: Awaited<ReturnType<typeof fakeKra>>, x: any = {}) {
   const s = await shopServer();
   useKra(s, kra);

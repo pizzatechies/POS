@@ -74,8 +74,9 @@ export class Db {
     const restore = join(dir, 'restore.db');
     if (existsSync(restore)) {
       // A restore chosen in Settings is swapped in before the database opens. The old file is kept beside it.
-      if (existsSync(this.file)) renameSync(this.file, join(dir, `before-restore-${Date.now()}.db`));
-      for (const x of ['-wal', '-shm']) rmSync(this.file + x, { force: true });
+      const kept = join(dir, `before-restore-${Date.now()}.db`);
+      for (const x of ['', '-wal']) if (existsSync(this.file + x)) renameSync(this.file + x, kept + x);
+      rmSync(`${this.file}-shm`, { force: true });
       renameSync(restore, this.file);
     }
     this.raw = new DatabaseSync(this.file);
@@ -84,6 +85,7 @@ export class Db {
     const version = (this.raw.prepare('PRAGMA user_version').get() as Row).user_version;
     if (version === 0) this.raw.exec(`BEGIN; ${SCHEMA} PRAGMA user_version=1; COMMIT;`);
     else if (version > 1) throw new Error('This data was saved by a newer version of Pizza POS. Update the app to open it.');
+    this.raw.exec("CREATE VIRTUAL TABLE temp.product_words USING fts5vocab('main', 'product_fts', 'row')");
   }
   private st(sql: string) {
     let s = this.cache.get(sql);

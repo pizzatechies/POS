@@ -46,20 +46,36 @@ export class Etims {
   }
 
   /** Activates this shop's unit with KRA and stores the key KRA issues. */
-  async activate(input: Partial<typeof this.cfg>) {
-    const s = this.app.settings, cfg = { ...this.cfg, ...input, pin: (input.pin ?? this.cfg.pin).trim().toUpperCase() };
+  async activate(input: Partial<typeof this.cfg> & { lastInvoice?: number }) {
+    const db = this.app.db, { lastInvoice, ...form } = input;
+    const s = this.app.settings, cfg = { ...this.cfg, ...form, on: this.cfg.on, pin: (input.pin ?? this.cfg.pin).trim().toUpperCase() };
     if (!/^[A-Z]\d{9}[A-Z]$/.test(cfg.pin)) fail('A KRA PIN is a letter, nine digits and a letter, like A123456789Z.');
     if (!/^\d{2}$/.test(cfg.branch)) fail('The branch number is two digits. The head office is 00.');
     if (!cfg.serial.trim()) fail('Enter the device serial number registered with KRA.');
     if (s.currency !== 'KES' || s.decimals !== 2) fail('eTIMS needs the currency set to Kenyan shillings with two decimals.');
     if (!s.taxInclusive || s.taxes.some((t) => !/^[A-E]$/.test(t.code))) fail('eTIMS needs prices that include tax and the KRA tax labels A to E. Load them in Money and tax.');
-    if (this.cfg.ready && (this.cfg.pin !== cfg.pin || this.cfg.branch !== cfg.branch) && this.app.db.get("SELECT 1 FROM sale WHERE sig_state='signed'")) fail('This till already has signed sales for another PIN. Start with a fresh installation for a new taxpayer.');
+    const moved = !this.cfg.ready || (['pin', 'branch', 'env'] as const).some((k) => this.cfg[k] !== cfg[k]);
+    if (moved && this.cfg.ready) {
+      if (db.get("SELECT 1 FROM sale WHERE sig_state='signed' AND sig NOT LIKE '%etims-sbx%'")) fail('This shop already has live tax receipts for this PIN and branch. Use a fresh installation for a new taxpayer, a new branch or testing.');
+      if (db.get("SELECT 1 FROM sale WHERE sig_state='pending'")) fail('Some sales are still waiting for KRA. Change this once they are signed.', 409);
+    }
     const data = await this.call('init', { dvcSrlNo: cfg.serial.trim() }, cfg).catch((e) => fail(e.message, 502));
     const info = data!.info ?? data;
     if (cfg.unit === 'oscu') {
       if (!info.cmcKey) fail('KRA answered without a communication key. Check the device serial number.', 502);
-      this.app.db.setSecret('cmcKey', info.cmcKey);
+      db.setSecret('cmcKey', info.cmcKey);
     }
+    // Numbering carries on from the last invoice KRA holds (TIS specification 6.3), and never goes backwards.
+    const last = Math.max(Number(info.lastSaleInvcNo) || 0, Number.isSafeInteger(lastInvoice) ? lastInvoice! : 0, moved ? 0 : db.meta('kraInvoice', 0));
+    db.tx(() => {
+      db.setMeta('kraInvoice', last);
+      if (!moved) return;
+      // Nothing from testing, or from another PIN, may reach the new unit.
+      db.setMeta('kraStock', 0);
+      db.run("UPDATE product SET kra=json_set(kra,'$.sent',json('false')) WHERE kra IS NOT NULL");
+      db.run("DELETE FROM job WHERE kind='kra-stock'");
+      db.run("UPDATE sale SET sig_state='none', sig_error=NULL WHERE sig_state='rejected'");
+    });
     this.app.saveSettings({ etims: { ...cfg, ready: true, cuId: info.sdcId ?? info.sdicId ?? cfg.cuId, taxpayer: info.taxprNm ?? cfg.taxpayer } });
     return this.cfg;
   }
@@ -157,10 +173,10 @@ export class Etims {
         db.update('sale', sale.uid, { sig_error: e.message }, 'uid');
         if (e.offline) throw e;
         db.tx(() => {
-          // A clear refusal gives the number back. 994 after a lost reply means KRA kept it, so it stays used.
-          const kept = invcNo !== null && (e.code === '994' || e.code === 'nosig');
+          // A clear refusal gives the number back. 994 after a lost reply means KRA kept our invoice, so its number stays used.
+          const kept = invcNo !== null && (e.code === 'nosig' || (e.code === '994' && retried));
           if (invcNo !== null && !kept) db.setMeta('kraInvoice', invcNo - 1);
-          db.update('sale', sale.uid, { sig_state: 'rejected', invc_no: kept ? invcNo : null, ...(kept && retried ? { sig_error: `KRA already has invoice ${invcNo}, but its signature never arrived. Ask KRA eTIMS support for it.` } : {}) }, 'uid');
+          db.update('sale', sale.uid, { sig_state: 'rejected', invc_no: kept ? invcNo : null, ...(e.code !== '994' ? {} : { sig_error: kept ? `KRA already has invoice ${invcNo}, but its signature never arrived. Ask KRA eTIMS support for it.` : `KRA already has an invoice ${invcNo}. In Settings, eTIMS, enter the last invoice number KRA has, then send this sale again.` }) }, 'uid');
         });
       }
       if (sale.uid === only) return;
@@ -198,8 +214,19 @@ export class Etims {
       items.push({ itemSeq: items.length + 1, itemCd: k.code, itemClsCd: k.cls, itemNm: i.name.slice(0, 200), bcd: null, pkgUnitCd: k.pkg, pkg: qty, qtyUnitCd: k.unit, qty, itemExprDt: null, prc: amt(i.price), splyAmt: amt(i.gross), totDcAmt: amt(i.discount), taxblAmt: amt(this.cfg.taxable === 'net' ? i.total - i.tax : i.total), taxTyCd: i.tax_code, taxAmt: amt(i.tax), totAmt: amt(i.total) });
     }
     const sum = (k: string) => Number(items.reduce((a, i) => a + i[k], 0).toFixed(2)), who = by('POS', sale?.staff_name ?? job.staff ?? 'POS');
-    const sarNo = job.sarNo ?? db.tx(() => { const n = db.next('kraStock'); job.sarNo = n; return n; });
-    await this.call('stock', { sarNo, orgSarNo: 0, regTyCd: 'M', custTin: null, custNm: null, custBhfId: null, sarTyCd: type, ocrnDt: kraTime(sale?.at ?? job.at).slice(0, 8), totItemCnt: items.length, totTaxblAmt: sum('taxblAmt'), totTaxAmt: sum('taxAmt'), totAmt: sum('totAmt'), remark: null, ...who, itemList: items });
+    for (let step = 1; ; step *= 2) {
+      const again = job.sarNo !== undefined;
+      if (!again) db.tx(() => { job.sarNo = db.meta('kraStock', 0) + step; db.setMeta('kraStock', job.sarNo); });
+      try {
+        await this.call('stock', { sarNo: job.sarNo, orgSarNo: 0, regTyCd: 'M', custTin: null, custNm: null, custBhfId: null, sarTyCd: type, ocrnDt: kraTime(sale?.at ?? job.at).slice(0, 8), totItemCnt: items.length, totTaxblAmt: sum('taxblAmt'), totTaxAmt: sum('taxAmt'), totAmt: sum('totAmt'), remark: null, ...who, itemList: items });
+        break;
+      } catch (e) {
+        if (!(e instanceof KraError) || e.code !== '994') throw e;
+        if (again) break; // KRA saved it the first time and only the reply was lost.
+        if (step > 1e6) throw e;
+        delete job.sarNo; // Used by an earlier installation, so step past it.
+      }
+    }
     for (const i of lines) {
       const p = db.get('SELECT stock,kra FROM product WHERE id=?', i.product_id)!;
       await this.call('master', { itemCd: JSON.parse(p.kra).code, rsdQty: Math.max(0, Number((p.stock / 1000).toFixed(2))), ...who });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addProduct, etimsShop, fakeKra, sell, uid, until } from './helpers.ts';
+import { addProduct, etimsShop, fakeKra, sell, uid } from './helpers.ts';
 import { buildReceipt, receiptLines } from '../shared/receipt.ts';
 
 const paper = (sale: any, s: any, copy = false) => receiptLines(buildReceipt(sale, s.app.settings, (x) => x, copy), 48).map((l) => l.block ? `[${l.block.k}${l.block.k === 'qr' ? ' ' + l.block.v : ''}]` : l.v).join('\n');
@@ -85,5 +85,36 @@ test('activation checks and secrets', async (t) => {
   assert.equal((await s.call('PUT', '/api/settings', { taxInclusive: false })).status, 400);
   await s.put('/api/settings', { etims: { ...s.app.settings.etims, on: false, pin: 'X' } });
   assert.equal(s.app.settings.etims.on, true); assert.equal(s.app.settings.etims.pin, 'P051234567X');
-  await until(() => true);
+});
+test('a reinstalled shop carries on from the last invoice KRA has', async (t) => {
+  const kra = await fakeKra(); kra.last = 40; kra.tellsLast = true;
+  const s = await etimsShop(kra); t.after(async () => { await s.stop(); kra.close(); });
+  const p = await addProduct(s, { tax: 'A' }); assert.equal((await sell(s, [{ productId: p.id, qty: 1000 }], 6000)).data.sig.rcptNo, 41);
+});
+test('when KRA does not say the last number, the owner can enter it', async (t) => {
+  const kra = await fakeKra(); kra.last = 40;
+  const s = await etimsShop(kra); t.after(async () => { await s.stop(); kra.close(); });
+  const p = await addProduct(s, { tax: 'A' }), bad = (await sell(s, [{ productId: p.id, qty: 1000 }], 6000)).data;
+  assert.equal(bad.sig_state, 'rejected'); assert.match(bad.sig_error, /last invoice number/i);
+  await s.post('/api/etims/activate', { ...s.app.settings.etims, lastInvoice: 40 });
+  assert.equal((await s.post(`/api/etims/sign/${bad.uid}`)).sig.rcptNo, 41);
+  await s.post('/api/etims/activate', { ...s.app.settings.etims, lastInvoice: 3 });
+  assert.equal((await sell(s, [{ productId: p.id, qty: 1000 }], 6000)).data.sig.rcptNo, 42, 'the count never goes backwards');
+});
+test('moving from the KRA test server to the live one starts clean', async (t) => {
+  const test1 = await fakeKra(), live = await fakeKra(), s = await etimsShop(test1); t.after(async () => { await s.stop(); test1.close(); live.close(); });
+  const p = await addProduct(s, { tax: 'A' }), line = [{ productId: p.id, qty: 1000 }], old = (await sell(s, line, 6000)).data; await sell(s, line, 6000);
+  assert.match(paper(old, s), /KRA TEST SERVER/);
+  const s2 = { app: s.app } as any; s2.app.fetch = ((u: any, o: any) => fetch(String(u).replace('https://etims-api.kra.go.ke/etims-api', live.url), o)) as any;
+  await s.post('/api/etims/activate', { ...s.app.settings.etims, env: 'production', pin: 'P059999999Z' });
+  const first = (await sell(s, line, 6000)).data;
+  assert.equal(first.sig.rcptNo, 1); assert.doesNotMatch(paper(first, s), /TEST SERVER/); assert.match(first.sig.qr, /^https:\/\/etims\.kra\.go\.ke/);
+  await s.run.service.jobs.run(); assert.equal(live.stock().length, 1, 'stock changes from testing are not sent to the live server');
+  const back = (await s.post('/api/refund', { uid: uid(), saleUid: old.uid, lines: [{ n: 1, qty: 1000 }], method: 'cash', reason: 'x' })); assert.equal(back.sig_state, 'none', 'a test receipt gets no live credit note');
+  assert.equal((await s.call('POST', '/api/etims/activate', { ...s.app.settings.etims, env: 'sandbox' })).status, 400, 'no going back once live');
+});
+test('stock numbers used by an earlier installation are stepped over', async (t) => {
+  const kra = await fakeKra(), s = await etimsShop(kra); t.after(async () => { await s.stop(); kra.close(); });
+  kra.stockLast = 25; const p = await addProduct(s, { tax: 'A' }); await sell(s, [{ productId: p.id, qty: 1000 }], 6000); await s.run.service.jobs.run();
+  assert.ok(kra.stock().at(-1).sarNo > 25); assert.equal(s.app.db.get("SELECT count(*) n FROM job WHERE kind='kra-stock'")!.n, 0);
 });

@@ -167,7 +167,9 @@ export function refund(app: App, auth: Auth, input: RefundIn, staff: Staff): Row
   const sale = getSale(app, input.saleUid) ?? fail('That sale is not on this computer.', 404);
   if (sale!.kind !== 'sale') fail('A refund cannot be refunded.');
   if (!input.reason?.trim()) fail('Say why this is being refunded.');
-  if (sale!.sig_state !== 'none') {
+  // A receipt signed by KRA's test server has nothing on the live one to correct.
+  const live = sale!.sig_state !== 'none' && !(app.settings.etims.env === 'production' && sale!.sig?.qr.includes('etims-sbx'));
+  if (live) {
     if (sale!.sig_state !== 'signed') fail('KRA has not signed this sale yet, so it cannot be refunded.', 409);
     // An original can be corrected by credit note only once (TIS specification 6.16).
     if (sale!.refunds.length) fail('KRA allows one credit note for each sale, and this sale already has one.', 409);
@@ -201,7 +203,7 @@ export function refund(app: App, auth: Auth, input: RefundIn, staff: Staff): Row
     sale: {
       uid: input.uid, no: receiptNo(app), kind: 'refund', ref_uid: sale!.uid, at: app.now(), till: app.device.code, staff_id: staff.id, staff_name: staff.name, customer_id: sale!.customer_id, customer_name: sale!.customer_name,
       buyer_pin: sale!.buyer_pin, subtotal: sum('gross'), discount: sum('discount'), tax: sum('tax'), rounding: paid - total, total, cost: input.restock === false ? 0 : sum('cost'), taxes: [...taxes.values()], points,
-      shift_uid: shift?.uid, restock: input.restock === false ? 0 : 1, reason: `${input.kraReason ?? '06'}|${input.reason.trim().slice(0, 200)}`, synced: app.device.mode === 'till' ? 0 : 1, sig_state: sale!.sig_state === 'signed' ? 'pending' : 'none',
+      shift_uid: shift?.uid, restock: input.restock === false ? 0 : 1, reason: `${input.kraReason ?? '06'}|${input.reason.trim().slice(0, 200)}`, synced: app.device.mode === 'till' ? 0 : 1, sig_state: live ? 'pending' : 'none',
     },
     items, payments: [{ sale_uid: input.uid, n: 1, method: m.id, label: m.label, kind: m.kind, amount: paid, tendered: null, ref: null }],
   }));

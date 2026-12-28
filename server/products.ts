@@ -65,13 +65,24 @@ export function scan(app: App, raw: string): { product: Row; qty: number; amount
   return bySku ? { product: shape(app, bySku), qty: 1000 } : null;
 }
 
+/**
+ * Turns the start of a word into something the index can walk in order and stop early. Short starts have their own index.
+ * Longer ones become the few whole words that begin that way, because a plain prefix search would first gather every match.
+ */
+function starting(app: App, w: string) {
+  if (w.length <= 3) return `"${w}"*`;
+  const found = app.db.all('SELECT term FROM temp.product_words WHERE term>=? AND term<=? LIMIT 41', w, `${w}\u{10FFFF}`);
+  return found.length > 40 ? `"${w}"*` : found.length ? `(${found.map((r) => `"${r.term}"`).join(' OR ')})` : null;
+}
 export function searchProducts(app: App, q: { q?: string; cat?: number; after?: number; low?: boolean; limit?: number; off?: boolean }) {
   const limit = Math.min(q.limit ?? PAGE, 200), after = q.after ?? 0;
   const words = (q.q ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   let rows: Row[];
   if (words.join('').length >= 2) {
     const exact = after ? null : scan(app, q.q!);
-    const match = words.map((w) => `"${w}"*`).join(' AND ');
+    const terms = words.map((w) => starting(app, w));
+    if (terms.some((t) => !t)) return { rows: exact ? [exact.product] : [], next: null };
+    const match = terms.join(' AND ');
     rows = app.db.all(`SELECT ${COLS} FROM product_fts f JOIN product p ON p.id=f.rowid WHERE product_fts MATCH ? AND f.rowid>? ${q.cat ? 'AND p.category_id=?' : ''} ORDER BY f.rowid LIMIT ?`,
       ...[match, after, ...(q.cat ? [q.cat] : []), limit]);
     if (exact) rows = [exact.product, ...rows.filter((r) => r.id !== exact.product.id)];
