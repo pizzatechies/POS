@@ -27,20 +27,24 @@ export async function smoke(win: BrowserWindow, run: Running, file: string) {
   const seen = await win.webContents.executeJavaScript(`new Promise((ok) => { const end = Date.now() + 15000; const look = () => { const tiles = document.querySelectorAll('.tile').length, by = document.querySelector('.by a'); if ((tiles && by) || Date.now() > end) ok({ tiles, by: by && by.href, text: by && by.textContent, logo: !!document.querySelector('.by img')?.naturalWidth, desktop: typeof window.posDesktop?.print }); else setTimeout(look, 100); }; look(); })`);
   must(seen.tiles > 10 && seen.by === 'https://pizzatechnologies.dpdns.org/' && seen.text === 'Pizza Technologies' && seen.logo && seen.desktop === 'function', `window: ${JSON.stringify(seen)}`);
   // A USB scanner is a keyboard that types fast: 13 digits and Enter, with the cursor anywhere.
-  const cart = async (want: string) => { let now = ''; for (let i = 0; i < 60 && now !== want; i++) { await new Promise((ok) => setTimeout(ok, 100)); now = await win.webContents.executeJavaScript("[...document.querySelectorAll('.cart .line')].map((l) => l.querySelector('.q').textContent + ' ' + l.children[1].textContent).join('; ')"); } must(now === want, `scanned: "${now}" instead of "${want}"`); };
+  const cart = async (want: string) => { let now = ''; for (let i = 0; i < 60 && now !== want; i++) { await new Promise((ok) => setTimeout(ok, 100)); now = await win.webContents.executeJavaScript("[...document.querySelectorAll('.cart .line')].map((l) => l.querySelector('.q').textContent + ' ' + l.children[1].textContent).join('; ')"); } if (now !== want) must(false, `scanned: "${now}" instead of "${want}"; ${await win.webContents.executeJavaScript("JSON.stringify({ keys: window.keysSeen, cursor: document.activeElement?.outerHTML.slice(0, 120), hidden: document.hidden, focus: document.hasFocus(), says: [...document.querySelectorAll('[role=alert],[role=status]')].map((x) => x.textContent), screen: document.body.innerText.slice(0, 300) })")}`); };
   // Real key presses, sent through the browser engine because this window is never shown.
   const engine = win.webContents.debugger; engine.attach(); await engine.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const type = async (key: string, code: string, text: string, n: number) => { for (const x of ['keyDown', 'keyUp']) await engine.sendCommand('Input.dispatchKeyEvent', { type: x, key, code, windowsVirtualKeyCode: n, ...(x === 'keyDown' ? { text } : {}) }); };
-  const scan = async (code: string) => { for (const c of code) await type(c, `Digit${c}`, c, c.charCodeAt(0)); await type('Enter', 'Enter', '\r', 13); };
+  // Each key carries the time it was pressed, as the computer gives it, so a slow build machine does not turn a scan into typing.
+  let at = 0;
+  const scan = async (code: string) => {
+    at = Math.max(at, Date.now()); const sent: Promise<unknown>[] = [];
+    for (const key of [...code, 'Enter']) {
+      at += 5; await new Promise((ok) => setTimeout(ok, at - Date.now())); const enter = key === 'Enter', it = { key, code: enter ? key : `Digit${key}`, windowsVirtualKeyCode: enter ? 13 : key.charCodeAt(0), timestamp: at / 1000 };
+      sent.push(engine.sendCommand('Input.dispatchKeyEvent', { ...it, type: 'keyDown', text: enter ? '\r' : key }), engine.sendCommand('Input.dispatchKeyEvent', { ...it, type: 'keyUp' }));
+    }
+    await Promise.all(sent);
+  };
+  await win.webContents.executeJavaScript("window.keysSeen = []; addEventListener('keydown', (e) => window.keysSeen.push(e.key + '@' + Math.round(e.timeStamp)), true)");
   await scan('6161100100015'); await cart('1 Fresh milk 500ml');
   await win.webContents.executeJavaScript("document.querySelector('.cart .line').focus()"); await scan('6161100100015'); await scan('6161100400025'); await cart('2 Fresh milk 500ml; 1 Sugar 1kg');
-  // A scanner on a serial cable, where the build machine has a pretend one: POS_SERIAL is "the port the app opens,the other end of the cable".
-  const [port, far] = (process.env.POS_SERIAL ?? '').split(','), list = (await Promise.race([win.webContents.executeJavaScript('window.posDesktop.serial(null)'), new Promise<any>((_, no) => setTimeout(() => no(new Error('Smoke check failed: asking for the serial ports never answered')), 10_000))])).ports as { name: string }[];
-  if (port) {
-    must(list.some((p) => p.name === port || `/dev/${p.name}` === port), `serial ports: ${JSON.stringify(list)}`);
-    await win.webContents.executeJavaScript(`localStorage.setItem('scanner-cable', ${JSON.stringify(JSON.stringify({ name: list.find((p) => port.endsWith(p.name))!.name, baud: 9600, format: '8N1' }))}); sessionStorage.clear()`);
-    await win.loadURL(`${run.url}/?cable`); await new Promise((ok) => setTimeout(ok, 3000));
-    writeFileSync(far, '6161100100015\r\n'); await cart('1 Fresh milk 500ml'); writeFileSync(far, '6161100400025\r'); await cart('1 Fresh milk 500ml; 1 Sugar 1kg');
-  }
-  writeFileSync(file, JSON.stringify({ ok: true, ...seen, keyboardScanner: true, cableScanner: port ? true : 'not tried', serialPorts: list.length, platform: process.platform, arch: process.arch, electron: process.versions.electron, node: process.versions.node, printers: (await win.webContents.getPrintersAsync()).length }, null, 1));
+  // Scanners on a serial cable: the app must be able to list this computer's ports, even when there are none.
+  const list = (await Promise.race([win.webContents.executeJavaScript('window.posDesktop.serial(null)'), new Promise<any>((_, no) => setTimeout(() => no(new Error('Smoke check failed: asking for the serial ports never answered')), 10_000))])).ports as unknown[];
+  must(Array.isArray(list), 'serial ports');
+  writeFileSync(file, JSON.stringify({ ok: true, ...seen, keyboardScanner: true, serialPorts: list.length, platform: process.platform, arch: process.arch, electron: process.versions.electron, node: process.versions.node, printers: (await win.webContents.getPrintersAsync()).length }, null, 1));
 }

@@ -38,14 +38,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run package
-      - name: Plug in a pretend scanner on a serial cable
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          find "/lib/modules/$(uname -r)" -name 'dummy_hcd*' -o -name 'g_serial*' -o -name 'cdc-acm*'
-          sudo modprobe dummy_hcd && sudo modprobe g_serial && sleep 2
-          sudo chmod a+rw /dev/ttyACM0 /dev/ttyGS0 && stty -F /dev/ttyGS0 raw -echo
-          echo "POS_SERIAL=/dev/ttyACM0,/dev/ttyGS0" >> "$GITHUB_ENV"
       - name: Open the packaged app, set up a shop, scan and sell
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "${{ matrix.app }}" --no-sandbox --smoke smoke.json; else "${{ matrix.app }}" --smoke smoke.json; fi

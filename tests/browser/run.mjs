@@ -65,7 +65,21 @@ flow('office', async (u) => {
   await u.go('Reports'); await u.btn('Last 30 days').click(); await page.locator('.chart path').nth(20).waitFor(); await page.locator('.chart .hit').nth(22).hover(); await page.locator('.tip').waitFor(); await u.shot('14-reports'); await u.wide(); await u.btn('Show the figures').click(); assert.ok((await page.locator('table').first().locator('tr').count()) > 20);
 });
 /** Types the way a USB scanner does: a few milliseconds for each key, wherever the cursor happens to be. */
-const gun = async (page, code, end = 'Enter') => { await page.keyboard.type(code, { delay: 3 }); if (end) await page.keyboard.press(end); };
+// A pretend USB scanner: keys 5 ms apart by the computer's own clock, as a real one is, so a slow test machine does not turn it into typing.
+const lines = new WeakMap();
+const gun = async (page, code, end = 'Enter') => {
+  if (!lines.has(page)) lines.set(page, { to: await page.context().newCDPSession(page), at: 0 });
+  const line = lines.get(page), keys = [...code, ...(end ? [end] : [])], sent = [];
+  // Nobody clicks and scans in the same blink, so let the screen catch up first. Scans one after another get no pause.
+  if (Date.now() - line.at > 25) await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(() => setTimeout(ok))))));
+  line.at = Math.max(line.at, Date.now());
+  for (const key of keys) {
+    line.at += 5; await new Promise((ok) => setTimeout(ok, line.at - Date.now())); const c = key.toUpperCase(), one = key.length === 1, text = one ? key : key === 'Enter' ? '\r' : undefined;
+    const it = { key, code: !one ? key : /\d/.test(key) ? `Digit${key}` : /[A-Z]/.test(c) ? `Key${c}` : key === '-' ? 'Minus' : '', windowsVirtualKeyCode: { Enter: 13, Tab: 9, '-': 189 }[key] ?? c.charCodeAt(0), timestamp: line.at / 1000 };
+    sent.push(line.to.send('Input.dispatchKeyEvent', { ...it, type: text ? 'keyDown' : 'rawKeyDown', ...(text && { text }) }), line.to.send('Input.dispatchKeyEvent', { ...it, type: 'keyUp' }));
+  }
+  await Promise.all(sent);
+};
 flow('scanner', async (u) => {
   const { page } = u, MILK = '6161100100015', SUGAR = '6161100400025', milk = (n) => `${n} Fresh milk 500ml`, sugar = (n) => `${n} Sugar 1kg`;
   await page.addInitScript(() => {
@@ -97,7 +111,7 @@ flow('scanner', async (u) => {
   // Refund: scan the receipt, then the items that come back.
   await u.btn('Refund').click(); await gun(page, no); await u.dlg().getByText('Coming back').first().waitFor(); await gun(page, MILK); await gun(page, MILK); await page.waitForFunction(() => document.querySelector('dialog tbody input').value === '2'); await gun(page, '6161100600012'); await page.getByText('That item is not on this receipt').waitFor(); await page.keyboard.press('Escape');
   // A delivery: each scan counts one, a typed number replaces it, and the next scan does not land in the count.
-  await u.go('Stock'); await gun(page, MILK); await page.getByText('Open the till to sell it').waitFor(); await u.btn('Receive a delivery').click(); const rows = async (w) => page.waitForFunction(([w]) => [...document.querySelectorAll('dialog tbody tr')].map((r) => `${r.cells[0].innerText}=${r.querySelector('input').value}`).join('; ') === w, [w]);
+  await u.go('Stock'); await page.getByRole('heading', { name: 'Stock', exact: true }).waitFor(); await gun(page, MILK); await page.getByText('Open the till to sell it').waitFor(); await u.btn('Receive a delivery').click(); const rows = async (w) => page.waitForFunction(([w]) => [...document.querySelectorAll('dialog tbody tr')].map((r) => `${r.cells[0].innerText}=${r.querySelector('input').value}`).join('; ') === w, [w]);
   await gun(page, MILK); await rows('Fresh milk 500ml=1'); await gun(page, MILK); await rows('Fresh milk 500ml=2'); await page.keyboard.type('24', { delay: 90 }); await gun(page, SUGAR); await rows('Fresh milk 500ml=24; Sugar 1kg=1'); await u.shot('62-delivery'); await u.dlg().getByLabel('Supplier').fill('Mzuri'); await gun(page, SUGAR); await rows('Fresh milk 500ml=24; Sugar 1kg=2'); assert.equal(await u.dlg().getByLabel('Supplier').inputValue(), 'Mzuri'); await page.keyboard.press('Escape');
   // Products: find by scan, and add a barcode with the cursor in another box. Customers: a new points card.
   await u.go('Products'); await gun(page, SUGAR); await page.getByRole('button', { name: 'Sugar 1kg' }).click(); await u.dlg().getByLabel('Price').first().focus(); const price = await u.dlg().getByLabel('Price').first().inputValue(); await gun(page, '6009876543219'); await page.getByText('Barcode added').waitFor(); assert.equal(await u.dlg().getByLabel('Price').first().inputValue(), price); assert.equal(await u.dlg().getByLabel('Barcodes').inputValue(), `${SUGAR}\n6009876543219`); await u.btn('Save product').click(); await page.getByText('Saved').waitFor();
