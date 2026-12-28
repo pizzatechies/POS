@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 const SCHEMA = `
 CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
@@ -72,9 +73,10 @@ export class Db {
     mkdirSync(dir, { recursive: true });
     this.file = join(dir, 'pos.db');
     const restore = join(dir, 'restore.db');
+    let kept = '';
     if (existsSync(restore)) {
       // A restore chosen in Settings is swapped in before the database opens. The old file is kept beside it.
-      const kept = join(dir, `before-restore-${Date.now()}.db`);
+      kept = join(dir, `before-restore-${Date.now()}.db`);
       for (const x of ['', '-wal']) if (existsSync(this.file + x)) renameSync(this.file + x, kept + x);
       rmSync(`${this.file}-shm`, { force: true });
       renameSync(restore, this.file);
@@ -86,6 +88,21 @@ export class Db {
     if (version === 0) this.raw.exec(`BEGIN; ${SCHEMA} PRAGMA user_version=1; COMMIT;`);
     else if (version > 1) throw new Error('This data was saved by a newer version of Pizza POS. Update the app to open it.');
     this.raw.exec("CREATE VIRTUAL TABLE temp.product_words USING fts5vocab('main', 'product_fts', 'row')");
+    if (kept) this.wentBack(kept);
+  }
+  /** After a restore: numbers already printed or sent to KRA are never used again, and tills are told to compare everything. */
+  private wentBack(kept: string) {
+    const old: Row = {};
+    try {
+      const db = new DatabaseSync(kept);
+      for (const r of db.prepare("SELECT k,v FROM meta WHERE k IN ('receipt','till','kraInvoice','kraStock','settings')").all() as Row[]) old[r.k] = JSON.parse(r.v);
+      db.close();
+    } catch { /* A missing or damaged old file is a good reason to restore. */ }
+    const unit = (s: any) => JSON.stringify([s?.etims?.pin, s?.etims?.branch, s?.etims?.env]), same = unit(old.settings) === unit(this.meta('settings'));
+    this.tx(() => {
+      for (const k of ['receipt', 'till', ...(same ? ['kraInvoice', 'kraStock'] : [])]) if (old[k] > this.meta(k, 0)) this.setMeta(k, old[k]);
+      this.setMeta('epoch', randomUUID());
+    });
   }
   private st(sql: string) {
     let s = this.cache.get(sql);

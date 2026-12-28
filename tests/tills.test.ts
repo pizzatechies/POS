@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { addProduct, client, etimsShop, fakeKra, sell, shopServer, uid, until } from './helpers.ts';
+import { addProduct, client, etimsShop, fakeKra, sell, shopServer, uid, until, useKra } from './helpers.ts';
 
 async function joined(shop: any) {
   const till = await shopServer({ setup: null }), { code } = await shop.post('/api/tills/code');
@@ -83,4 +83,32 @@ test("a supermarket's own points system, through an outage", async (t) => {
   assert.equal((await sell(s, line, 100_000, { customerId: m.id, payments: [{ method: 'points', amount: 20_000 }, { method: 'cash', amount: 80_000 }] })).status, 502);
   await s.run.service.jobs.run(); down = false; s.app.db.run('UPDATE job SET due=0'); await s.run.service.jobs.run(); await s.run.service.jobs.run();
   assert.deepEqual(got.slice(1).map((g) => [g.points, g.spent]), [[8, 800], [10, 1000]]); assert.equal(new Set(got.map((g) => g.key)).size, 3); assert.equal(balance, 318);
+});
+test('a till can send a refused receipt to KRA again, its own or the shop computer\'s', async (t) => {
+  const kra = await fakeKra(), shop = await etimsShop(kra), p = await addProduct(shop, { tax: 'A' }), till = await joined(shop); t.after(async () => { await till.stop(); await shop.stop(); kra.close(); });
+  await till.post('/api/shift/open', { float: 0 });
+  for (const from of [till, shop]) {
+    kra.refuse = 'Item is not right'; const s = (await sell(from, [{ productId: p.id, qty: 1000 }], 6000)).data; assert.equal(s.sig_state, 'rejected');
+    const again = await till.post(`/api/etims/sign/${s.uid}`); assert.equal(again.sig_state, 'signed'); assert.ok(again.sig.rcptNo);
+    assert.equal((await from.get(`/api/receipt/${s.uid}`)).sig_state, 'signed');
+  }
+});
+test('after the shop computer goes back to a backup, tills give it their sales again and follow its prices', async (t) => {
+  const kra = await fakeKra(); let shop = await etimsShop(kra); const p = await addProduct(shop, { tax: 'A', codes: ['777'] }), till = await joined(shop); t.after(async () => { await till.stop(); await shop.stop(); kra.close(); });
+  await till.post('/api/shift/open', { float: 0 });
+  const [copy] = (await shop.post('/api/backups')).files, price = async () => (await till.get('/api/scan/777')).product.price, port = shop.run.port;
+  await shop.post('/api/products', { ...(await shop.get(`/api/products/${p.id}`)), price: 7000 }); await until(async () => await price() === 7000);
+  const extra = await addProduct(shop, { name: 'Added later', codes: ['888'] }); await until(async () => (await till.call('GET', '/api/scan/888')).status === 200);
+  const mine = (await sell(till, [{ productId: p.id, qty: 1000 }], 7000)).data, its = (await sell(shop, [{ productId: p.id, qty: 1000 }], 7000)).data;
+  assert.deepEqual([mine.invc_no, its.invc_no, its.no], [1, 2, 'T1-000001']);
+  await shop.post('/api/backups/restore', { name: copy.name }); await shop.stop(true);
+  shop = await shopServer({ dir: shop.dir, port }); useKra(shop, kra); await until(() => shop.login(1, '1234').catch(() => null));
+  await until(async () => await price() === 6000);
+  await until(async () => (await shop.get('/api/sales')).length === 1);
+  const back = await shop.get(`/api/sales/${mine.uid}`); assert.deepEqual([back.sig_state, back.invc_no, back.total, back.sig.rcptNo], ['signed', 1, 7000, 1]); assert.equal(kra.sales().length, 2, 'not sent to KRA twice');
+  assert.equal((await shop.get(`/api/products/${p.id}`)).stock, 99_000);
+  assert.equal((await till.call('GET', '/api/scan/888')).status, 404, 'a product the shop no longer has');
+  const next = (await sell(shop, [{ productId: p.id, qty: 1000 }], 6000)).data; assert.deepEqual([next.no, next.invc_no, next.sig_state], ['T1-000002', 3, 'signed'], 'numbers never repeat');
+  await shop.post('/api/products', { ...(await shop.get(`/api/products/${p.id}`)), price: 6500 }); await until(async () => await price() === 6500);
+  assert.ok(extra.id);
 });

@@ -148,7 +148,13 @@ export function routes(v: Service): Route[] {
   office('POST /api/etims/classes', 'settings', async () => ({ count: await etims.loadClasses() }));
   office('GET /api/etims/classes', undefined, (c) => app.db.all('SELECT code,name,tax FROM kra_class WHERE name LIKE ? OR code LIKE ? ORDER BY level DESC, name LIMIT 30', `%${c.q.get('q') ?? ''}%`, `${c.q.get('q') ?? ''}%`));
   office('GET /api/etims/waiting', 'reports', () => ({ sales: app.db.all("SELECT uid,no,at,total,sig_state,sig_error,invc_no FROM sale WHERE sig_state IN ('pending','rejected') ORDER BY at LIMIT 100"), jobs: waitingJobs(app), last: app.db.meta('kraInvoice', 0) }));
-  on('POST /api/etims/sign/:uid', {}, async (c) => { if (till.active) await till.push(); else await etims.retry(c.p.uid); return S.getSale(app, c.p.uid); });
+  on('POST /api/etims/sign/:uid', {}, async (c) => {
+    if (!till.active) { await etims.retry(c.p.uid); return S.getSale(app, c.p.uid); }
+    await till.push(); // First so the shop computer has the sale, then again to bring its answer back.
+    const r = await till.call('POST', `/api/etims/sign/${encodeURIComponent(c.p.uid)}`, {}, { staffId: c.staff.id, timeout: 60_000 });
+    await till.push();
+    return S.getSale(app, c.p.uid) ?? r;
+  });
 
   // Spoken only between a paired till and the shop computer.
   on('POST /api/sync/pair', { open: true }, (c) => { if (app.device.mode !== 'shop') fail('That computer is not the shop computer.', 409); return shop.pair(c.body.code, c.body.name); });

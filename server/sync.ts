@@ -47,6 +47,8 @@ export class ShopSide {
     for (const [t, cols] of Object.entries(COPIED)) page(t, cols.replaceAll(' ', ','));
     page('product', `${PRODUCT.join(',')}, (SELECT group_concat(code, char(31)) FROM barcode WHERE product_id=x.id) codes`);
     out.products = db.meta('products', 0);
+    // Changes when this computer went back to a backup. Tills then copy everything again.
+    out.epoch = db.meta('epoch', ''); out.top = db.get('SELECT max(id) n FROM product')!.n ?? 0;
     return out;
   }
   /** Records what a till sold. Repeats are ignored, so a till can safely send again after a lost reply. */
@@ -55,7 +57,11 @@ export class ShopSide {
     db.tx(() => {
       for (const b of body.sales ?? []) {
         const sale: Row = { ...pick(b.sale, SALE), till: till.code, synced: 1, sig_state: this.app.settings.etims.on && this.app.settings.etims.ready ? 'pending' : 'none' };
-        if (sale.kind === 'refund' && db.get('SELECT sig_state FROM sale WHERE uid=?', sale.ref_uid)?.sig_state !== 'signed') sale.sig_state = 'none';
+        if (b.sale.sig_state === 'signed' && b.sale.sig) {
+          // Sent again after this computer went back to a backup. KRA has it already, so its signature is kept.
+          Object.assign(sale, { sig: b.sale.sig, sig_state: 'signed', invc_no: b.sale.invc_no });
+          if (b.sale.invc_no > db.meta('kraInvoice', 0)) db.setMeta('kraInvoice', b.sale.invc_no);
+        } else if (sale.kind === 'refund' && db.get('SELECT sig_state FROM sale WHERE uid=?', sale.ref_uid)?.sig_state !== 'signed') sale.sig_state = 'none';
         if (record(this.app, { sale, items: b.items.map((i) => pick(i, ITEM)), payments: b.payments.map((p) => pick(p, PAY)) })) fresh.push(sale.uid);
       }
       for (const s of body.shifts ?? []) db.insert('shift', { ...pick(s, SHIFT), till: till.code, synced: 1 }, 'INSERT OR REPLACE');
@@ -123,6 +129,11 @@ export class TillSide {
     try {
       for (;;) {
         const r = await this.call('POST', '/api/sync/pull', { cursors: db.meta('cursors', {}) }, { timeout: 60_000 });
+        if (r.epoch !== db.meta('epoch', '')) {
+          const joined = db.meta('cursors', null) !== null;
+          db.tx(() => { db.setMeta('epoch', r.epoch); if (joined) this.startOver(r.top); });
+          if (joined) { await this.push(); continue; }
+        }
         db.tx(() => {
           if (r.settings) this.app.replaceSettings(r.settings, r.cursors.settings[0]);
           for (const [t, cols] of Object.entries(COPIED)) for (const row of r[t]) db.insert(t, pick(row, cols.split(' ')), 'INSERT OR REPLACE');
@@ -134,6 +145,13 @@ export class TillSide {
         await new Promise((ok) => setImmediate(ok));
       }
     } finally { this.pulling = false; }
+  }
+  /** The shop computer went back to a backup: give it this till's own sales again and copy everything from the start. */
+  private startOver(top: number) {
+    const db = this.app.db, code = this.app.device.code;
+    db.setMeta('cursors', {});
+    db.run('UPDATE sale SET synced=0 WHERE till=?', code); db.run('UPDATE shift SET synced=0 WHERE till=?', code); db.run('UPDATE cash_move SET synced=0');
+    db.run('UPDATE product SET active=0 WHERE id>?', top);
   }
   private product(p: Row) {
     const db = this.app.db, keys = PRODUCT.filter((k) => k !== 'id');

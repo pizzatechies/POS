@@ -1,6 +1,6 @@
 name: Test and build installers
 on:
-  push: { branches: [main, 'claude/**'] }
+  push: { branches: [main, 'claude/**'], paths-ignore: ['**.md'] }
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
