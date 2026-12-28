@@ -1,6 +1,7 @@
 import type { Row } from './db.ts';
 import { type App, type Staff, fail } from './app.ts';
 import { addJob } from './jobs.ts';
+import { codesFrom } from '../shared/scanner.ts';
 import type { ScaleRule } from '../shared/settings.ts';
 
 const COLS = 'p.id,p.sku,p.name,p.price,p.cost,p.tax,p.category_id,p.unit,p.weighed,p.open_price,p.track,p.stock,p.low,p.promo,p.promo_from,p.promo_to,p.active,p.extra,p.kra';
@@ -25,13 +26,6 @@ export function getProduct(app: App, id: number, full = false) {
 }
 export const codesOf = (app: App, id: number) => app.db.all('SELECT code FROM barcode WHERE product_id=? ORDER BY code', id).map((r) => r.code as string);
 
-/** UPC-A and EAN-13 are the same number with or without a leading zero, and scanners disagree about which to send. */
-function variants(code: string) {
-  const out = [code];
-  if (/^\d{12}$/.test(code)) out.push('0' + code);
-  if (/^0\d{12}$/.test(code)) out.push(code.slice(1));
-  return out;
-}
 export function readScaleLabel(code: string, rules: ScaleRule[]) {
   for (const r of rules) {
     const len = r.prefix.length + r.itemDigits + r.valueDigits;
@@ -42,27 +36,23 @@ export function readScaleLabel(code: string, rules: ScaleRule[]) {
   return null;
 }
 export function scan(app: App, raw: string): { product: Row; qty: number; amount?: number; code?: string } | null {
-  const code = raw.trim();
-  if (!code) return null;
-  for (const c of variants(code)) {
-    const hit = app.db.get('SELECT product_id FROM barcode WHERE code=?', c);
-    const p = hit && getProduct(app, hit.product_id);
-    if (p?.active) return { product: p, qty: 1000 };
+  const { codes, plain, qty } = codesFrom(raw), named = (sql: string, c: string) => { const id = app.db.get(sql, c)?.id, p = id && getProduct(app, id); return p?.active ? p : null; };
+  const byCode = (c: string) => named('SELECT product_id AS id FROM barcode WHERE code=?', c), bySku = (c: string) => named('SELECT id FROM product WHERE sku=?', c);
+  for (const c of codes) {
+    const p = byCode(c);
+    if (p) return qty && p.weighed && !plain.includes(c) ? { product: p, qty, code: plain.at(-1) } : { product: p, qty: 1000 };
   }
-  const label = readScaleLabel(code, app.settings.scale);
-  if (label) {
-    const item = label.item.replace(/^0+/, '');
-    const row = app.db.get('SELECT product_id FROM barcode WHERE code=?', label.item) ?? app.db.get('SELECT product_id FROM barcode WHERE code=?', item)
-      ?? app.db.get('SELECT id AS product_id FROM product WHERE sku=?', label.item) ?? app.db.get('SELECT id AS product_id FROM product WHERE sku=?', item);
-    const p = row && getProduct(app, row.product_id);
-    if (p?.active) {
-      if (label.rule.kind === 'weight') return { product: p, qty: Math.round(label.value * 10 ** (3 - label.rule.valueDecimals)), code };
-      const amount = Math.round(label.value * 10 ** (app.settings.decimals - label.rule.valueDecimals));
-      return { product: p, qty: p.now > 0 ? Math.max(1, Math.round((amount * 1000) / p.now)) : 1000, amount, code };
-    }
+  for (const code of plain) {
+    const label = readScaleLabel(code, app.settings.scale);
+    if (!label) continue;
+    const item = label.item.replace(/^0+/, ''), p = byCode(label.item) ?? byCode(item) ?? bySku(label.item) ?? bySku(item);
+    if (!p) continue;
+    if (label.rule.kind === 'weight') return { product: p, qty: Math.round(label.value * 10 ** (3 - label.rule.valueDecimals)), code };
+    const amount = Math.round(label.value * 10 ** (app.settings.decimals - label.rule.valueDecimals));
+    return { product: p, qty: p.now > 0 ? Math.max(1, Math.round((amount * 1000) / p.now)) : 1000, amount, code };
   }
-  const bySku = app.db.get(`SELECT ${COLS} FROM product p WHERE p.sku=? AND p.active=1`, code);
-  return bySku ? { product: shape(app, bySku), qty: 1000 } : null;
+  for (const c of plain) { const p = bySku(c); if (p) return { product: p, qty: 1000 }; }
+  return null;
 }
 
 /**

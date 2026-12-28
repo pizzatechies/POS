@@ -10,7 +10,7 @@ const at = process.argv.indexOf('--smoke'), report = at > 0 ? process.argv[at + 
 app.setName('Pizza POS');
 if (report) app.setPath('userData', mkdtempSync(join(tmpdir(), 'pizza-pos-smoke-')));
 
-let win: BrowserWindow | null = null, run: Running | null = null, leaving = false;
+let win: BrowserWindow | null = null, run: Running | null = null, leaving = false, port: string | null = null, ports: Electron.SerialPort[] = [];
 const ours = (url: string) => !!run && new URL(url).origin === run.url;
 
 function open() {
@@ -19,6 +19,8 @@ function open() {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!ours(url)) e.preventDefault(); });
   win.webContents.session.setPermissionRequestHandler((_, __, answer) => answer(false));
+  // A scanner on a serial cable: the window asks for a port and this answers with the one chosen in Settings, or with none to only list them.
+  win.webContents.session.on('select-serial-port', (e, list, _, answer) => { e.preventDefault(); ports = list; answer(list.find((p) => p.portName === port)?.portId ?? ''); });
   win.on('close', (e) => {
     if (leaving || report || !run?.service.app.device.share || !run.service.app.db.get('SELECT 1 FROM till WHERE active=1')) return;
     if (dialog.showMessageBoxSync(win!, { type: 'question', message: 'Other tills use this computer.', detail: 'They can keep selling while it is closed, but reports, credit sales and tax receipts wait until it is open again.', buttons: ['Keep it open', 'Close'], defaultId: 0, cancelId: 0 }) === 0) e.preventDefault();
@@ -33,6 +35,12 @@ const menu: MenuItemConstructorOptions[] = [
 ];
 
 ipcMain.handle('printers', async (e) => (ours(e.senderFrame?.url ?? '') ? (await e.sender.getPrintersAsync()).map((p) => ({ name: p.name })) : []));
+ipcMain.handle('serial', async (e, name: unknown) => {
+  if (!ours(e.senderFrame?.url ?? '')) return { ok: false, ports: [] };
+  port = typeof name === 'string' ? name : null; ports = [];
+  const ok = await e.sender.executeJavaScript('navigator.serial.requestPort().then((p) => { window.posPort = p; return true; }, () => false)', true);
+  return { ok, ports: ports.map((p) => ({ name: p.portName, label: p.displayName || p.portName })) };
+});
 /** Prints the receipt on the page to the chosen printer without a window. Sizes are in microns: 1 px is 1/96 inch. */
 ipcMain.handle('print', (e, x: { printer: string; width: number; height: number }) => new Promise<boolean>((ok) => {
   if (!ours(e.senderFrame?.url ?? '')) return ok(false);

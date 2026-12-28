@@ -13,7 +13,7 @@ linux:
   executableName: pizza-pos
   artifactName: 'Pizza-POS-${version}-linux-${arch}.${ext}'
 mac:
-  target: [{ target: dmg, arch: [x64, arm64] }]
+  target: [{ target: dmg, arch: universal }]
   category: public.app-category.business
   artifactName: 'Pizza-POS-${version}-mac-${arch}.${ext}'
   # Signed for this computer only. Replace "-" with a Developer ID certificate to remove the first-open warning.

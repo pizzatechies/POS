@@ -3,6 +3,7 @@ import { cashRound } from '../../shared/calc.ts';
 import { buildReceipt } from '../../shared/receipt.ts';
 import { api, Dialog, Field, MoneyInput, newId, useCore, type Row } from './core.tsx';
 import { Paper, printSale, shareLink } from './Receipt.tsx';
+import { passOn, useScan } from './scan.ts';
 import { useTotals, wireLines, type Cart } from './Till.tsx';
 
 interface Part { method: string; amount: number; tendered?: number; ref?: string }
@@ -12,7 +13,7 @@ export function Pay({ cart, method, onClose, onDone, onPrices }: { cart: Cart; m
   const m = methods.find((x) => x.id === how) ?? methods[0], left = totals.total - parts.reduce((a, p) => a + p.amount, 0), isCash = m.kind === 'cash', due = isCash ? cashRound(left, s.cashRounding) : left;
   const most = m.kind === 'points' ? Math.min(left, (cart.customer?.points ?? 0) * s.points.value) : m.kind === 'account' ? Math.min(left, Math.max(0, cart.customer!.credit_limit - cart.customer!.balance)) : due;
   const amount = typed ?? most, full = amount >= due, change = isCash ? amount - due : 0;
-  // A scanner types its digits into whatever box is open. No one hands over ten times the bill in millions.
+  // Scans are kept out of here. This is for a code typed by hand: no one hands over ten times the bill in millions.
   const scanned = isCash && amount > due * 10 && amount >= 1e6 * 10 ** s.decimals;
   useEffect(() => { setTyped(null); setRef(''); }, [how, parts.length]);
 
@@ -57,6 +58,8 @@ export function Pay({ cart, method, onClose, onDone, onPrices }: { cart: Cart; m
 export function Finished({ sale, onDone, onSale }: { sale: Row; onDone: () => void; onSale: (s: Row) => void }) {
   const core = useCore(), { t, cash, s } = core, waiting = sale.sig_state === 'pending', stopped = waiting && s.etims.offline === 'stop', refused = sale.sig_state === 'rejected', printed = useRef(false);
   const paid = sale.payments.find((p: Row) => p.tendered > p.amount), change = paid ? paid.tendered - paid.amount : 0;
+  // The next customer's first item starts the next sale. A receipt that is not ready keeps this window open.
+  useScan((x) => { if (sale.kind === 'refund' || stopped || refused) return core.miss('Finish with this window first, then scan again.'); passOn(x); onDone(); });
   useEffect(() => { if (!stopped && !refused && s.receipt.auto && !printed.current) { printed.current = true; void printSale(sale, core); } }, [sale.sig_state]);
   useEffect(() => { if (!waiting) return; const timer = setInterval(async () => { const r = await api('POST', `/api/etims/sign/${sale.uid}`).catch(() => null); if (r && r.sig_state !== 'pending') onSale(r); }, 4000); return () => clearInterval(timer); }, [waiting, sale.uid]);
   return <Dialog title={sale.kind === 'refund' ? t('Refund done') : t('Sale done')} onClose={onDone} width={560}>

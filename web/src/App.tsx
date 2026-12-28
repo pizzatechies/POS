@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Perm } from '../../shared/settings.ts';
 import { wordsFor } from '../../shared/words.ts';
 import { api, CoreContext, Dialog, dress, Failed, Footer, Icon, makeMoney, PinEntry, Problem, useCore, type Boot, type Core, type Row } from './core.tsx';
+import { startCable } from './cable.ts';
+import { beep, listenForScans, setSound } from './scan.ts';
 import { Setup } from './Setup.tsx';
 import { Login } from './Login.tsx';
 import { Till } from './Till.tsx';
@@ -33,6 +35,8 @@ export function App() {
     const look = async () => { try { const s = await api('GET', '/api/status'); setStatus(s); const k = `${s.sync?.loading ? 'loading' : ''}${s.importing ? 'importing' : ''}`; if (stamp.current && !k) void reload(); stamp.current = k; } catch { /* the next look tries again */ } };
     void look(); const t = setInterval(look, 4000); return () => clearInterval(t);
   }, [boot?.mode, boot?.me?.id]);
+  const latest = useRef<Core | null>(null);
+  useEffect(() => { void startCable(); return listenForScans((text) => latest.current?.miss(text)); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.bad ? 7000 : 3000); return () => clearTimeout(t); }, [toast]);
 
   const core = useMemo<Core | null>(() => {
@@ -40,7 +44,7 @@ export function App() {
     const s = boot.settings, t = wordsFor(s), say = (text: string, bad = false) => setToast({ text: t(text), bad, n: Date.now() });
     const attempt: Core['attempt'] = async (fn) => { try { return await fn(); } catch (e: any) { say(e.message, true); return undefined; } };
     return {
-      boot, s, status, t, ...makeMoney(s), can: (p) => !!boot.me?.perms.includes(p), reload, say, attempt,
+      boot, s, status, t, ...makeMoney(s), can: (p) => !!boot.me?.perms.includes(p), reload, say, miss: (text) => { say(text, true); beep(); }, attempt,
       approved: async (fn) => {
         const got: string[] = [];
         for (;;) try { return await fn(got); } catch (e: any) {
@@ -53,6 +57,9 @@ export function App() {
       },
     };
   }, [boot, status, reload]);
+
+  latest.current = core;
+  useEffect(() => { if (boot) setSound(boot.settings.till.scanSound); }, [boot]);
 
   if (failed && !boot) return <div className="empty"><p>{failed.message}</p><button className="btn" onClick={reload}>Try again</button></div>;
   if (!core || !boot) return null;

@@ -31,7 +31,7 @@ export const defaults = {
   ] as PayMethod[],
   receipt: { header: '', footer: 'Thank you for shopping with us', width: 80 as 58 | 80, showLogo: true, showStaff: true, showBarcode: true, auto: true },
   till: {
-    requireShift: true, allowNegativeStock: true, tiles: [] as Tile[],
+    requireShift: true, allowNegativeStock: true, scanSound: true, tiles: [] as Tile[],
     actions: [...TILL_ACTIONS] as string[], quickCash: [] as number[],
   },
   scale: [{ prefix: '20', kind: 'weight', itemDigits: 5, valueDigits: 5, valueDecimals: 3 }] as ScaleRule[],

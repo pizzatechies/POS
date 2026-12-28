@@ -11,7 +11,7 @@ Installers are built by the "Test and build installers" workflow in the **Action
 | System | File | First time you open it |
 | --- | --- | --- |
 | Windows 10 or later | `Pizza-POS-…-windows-setup.exe` | Windows shows "Windows protected your PC". Choose **More info**, then **Run anyway**. |
-| macOS | `…-mac-arm64.dmg` (M1 or later), `…-mac-x64.dmg` (Intel) | macOS blocks it once. Open **System Settings, Privacy & Security**, then **Open Anyway**. |
+| macOS 13 or later | `…-mac-universal.dmg` (Intel and Apple chips) | macOS blocks it once. Open **System Settings, Privacy & Security**, then **Open Anyway**. |
 | Linux | `.deb` (Debian, Ubuntu, Mint) or `.AppImage` (others) | Mark the AppImage as executable. |
 
 The warnings appear because the installers are not signed with a paid certificate. To remove them for customers, buy a Windows code-signing certificate and join the Apple Developer Program, then add both to `electron-builder.yml`.
@@ -32,6 +32,18 @@ Use a private Wi-Fi with a password. Traffic between tills is not encrypted, and
 **Products, Import a spreadsheet** reads `.xlsx` or `.csv`. A name and a price column are enough; barcode, cost, tax, category, unit, stock and SKU are recognised when present. Rows with problems are listed and the rest are saved. For very large lists use CSV (an Excel sheet holds about 1 million rows).
 
 Barcodes printed by weighing scales work too. Labels starting with 20 (5-digit item number, then grams) are set up already; add your scale's own layout in **Settings, Till screen**.
+
+## Barcode scanners
+
+Plug the scanner in and scan. USB, wireless and Bluetooth scanners that act as a keyboard need no set-up. **Settings, Scanner** has a test: it shows the code, the product it belongs to, and what to change if the scanner is set up differently.
+
+- A scan is recognised wherever the cursor is, so it never lands in a price, a count or the cash box. If a scan cannot be used, the till beeps and says why.
+- It works in the till, deliveries, stock counts, refunds (scan the receipt, then the items), product barcodes and points cards.
+- Scanners may end each code with Enter or Tab. With nothing at the end, product barcodes still work.
+- Reads EAN-8, EAN-13, UPC-A, UPC-E, scale labels, shop codes, and GS1 codes in 2D barcodes (product number and weight). 2D codes need a 2D scanner.
+- **Counter scanners on a serial cable or COM port:** choose the port and speed in **Settings, Scanner**, on the computer it is plugged into. On Linux, add the user to the `dialout` group first.
+
+Scanners that only offer the USB "HID POS" or "OPOS" mode have to be switched to USB keyboard or COM port mode with a code in their manual. Phone cameras cannot scan.
 
 ## Receipt printers and cash drawers
 

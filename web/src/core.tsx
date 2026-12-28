@@ -1,6 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Perm, Settings } from '../../shared/settings.ts';
 import { money, plainMoney, toMinor } from '../../shared/format.ts';
+import { useCable } from './cable.ts';
+import { useScan } from './scan.ts';
 
 export type Row = Record<string, any>;
 export class Problem extends Error { status: number; data: Row; constructor(status: number, data: Row) { super(data.error); this.status = status; this.data = data; } }
@@ -17,7 +19,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
 export interface Boot { mode: 'new' | 'shop' | 'till'; settings: Settings; device: Row; staff: { id: number; name: string; role: string }[]; me: { id: number; name: string; role: string; perms: Perm[] } | null; version: string; products: number }
 export interface Core {
   boot: Boot; s: Settings; status: Row; t: (en: string) => string; cash: (n: number) => string; plain: (n: number) => string; can: (p: Perm) => boolean; reload: () => Promise<void>;
-  say: (text: string, bad?: boolean) => void; attempt: <T>(fn: () => Promise<T>) => Promise<T | undefined>; approved: <T>(fn: (approvals: string[]) => Promise<T>) => Promise<T | undefined>;
+  say: (text: string, bad?: boolean) => void; /** Says why a scan did not work, and beeps. */ miss: (text: string) => void; attempt: <T>(fn: () => Promise<T>) => Promise<T | undefined>; approved: <T>(fn: (approvals: string[]) => Promise<T>) => Promise<T | undefined>;
 }
 export const CoreContext = createContext<Core>(null as any);
 export const useCore = () => useContext(CoreContext);
@@ -49,11 +51,15 @@ const ICONS: Record<string, string> = {
 export const Icon = ({ name }: { name: string }) => <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 
 export function Dialog({ title, onClose, children, width }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
-  const ref = useRef<HTMLDialogElement>(null), { t } = useCore();
-  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  const ref = useRef<HTMLDialogElement>(null), { t, miss } = useCore(), [open, setOpen] = useState(false);
+  // What is inside appears once the window is open, so the box meant for typing gets the cursor and not the Close button.
+  useLayoutEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); setOpen(true); return () => d.close(); }, []);
+  // On a phone that would bring up the keyboard and hide the buttons.
+  useEffect(() => { if (open && matchMedia('(hover: none) and (pointer: coarse)').matches) (document.activeElement as HTMLElement | null)?.blur(); }, [open]);
+  useScan(() => miss('Finish with this window first, then scan again.'));
   return (
     <dialog ref={ref} aria-label={title} style={{ '--w': `${width ?? 520}px` } as any} onCancel={(e) => { e.preventDefault(); onClose(); }}>
-      <div className="sheet"><header><h2>{title}</h2><button type="button" className="x" onClick={onClose} aria-label={t('Close')}><Icon name="x" /></button></header>{children}</div>
+      <div className="sheet"><header><h2>{title}</h2><button type="button" className="x" onClick={onClose} aria-label={t('Close')}><Icon name="x" /></button></header>{open && children}</div>
     </dialog>
   );
 }
@@ -75,6 +81,7 @@ export const press = (text: string, k: string) => (k === '⌫' ? text.slice(0, -
 export function PinEntry({ onDone, busy }: { onDone: (pin: string) => void; busy?: boolean }) {
   const [pin, setPin] = useState(''), { t } = useCore();
   const go = () => { if (pin.length >= 4) { onDone(pin); setPin(''); } };
+  useScan(() => setPin(''));
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (/^\d$/.test(e.key)) setPin((p) => (p.length < 8 ? p + e.key : p)); else if (e.key === 'Backspace') setPin((p) => p.slice(0, -1)); else if (e.key === 'Enter') { e.preventDefault(); go(); } };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
@@ -84,7 +91,7 @@ export function PinEntry({ onDone, busy }: { onDone: (pin: string) => void; busy
 export const Failed = ({ error, retry }: { error: Problem; retry?: () => void }) => { const { t } = useCore(); return <div className="empty"><p>{t(error.message)}</p>{retry && <button className="btn" onClick={retry}>{t('Try again')}</button>}</div>; };
 export const makeMoney = (s: Settings) => ({ cash: (n: number) => money(n, s), plain: (n: number) => plainMoney(n, s) });
 export function Footer() {
-  const { boot, status, t } = useCore(), e = status.etims, bad = (x: string) => <span className="badtext">{x}</span>;
+  const { boot, status, t } = useCore(), scanner = useCable(), e = status.etims, bad = (x: string) => <span className="badtext">{x}</span>;
   return (
     <footer className="foot">
       <span className="by"><img src="/pizza-technologies.svg" alt="" /><span>{t('Powered by')} <a href="https://pizzatechnologies.dpdns.org" target="_blank" rel="noopener">Pizza Technologies</a></span></span>
@@ -92,6 +99,7 @@ export function Footer() {
         {boot.mode === 'till' && (status.sync?.ok === false ? bad(`${t('Shop computer is off. Sales are saved here')}${status.unsent ? ` (${status.unsent})` : ''}`) : status.sync?.loading ? <span>{t('Copying products')} {Math.round((status.sync.loading / Math.max(1, status.sync.of)) * 100)}%</span> : <span>{t('Connected to the shop computer')}</span>)}
         {e?.on && (e.rejected ? bad(`${t('KRA refused')} ${e.rejected}`) : e.waiting ? bad(`${t('Waiting for KRA')}: ${e.waiting}`) : <span>{t('eTIMS ready')}</span>)}
         {status.importing && <span>{t('Importing')} {status.importing.read.toLocaleString()}</span>}
+        {scanner.cable && !scanner.on && bad(t('Scanner not connected'))}
         {status.backup?.ok === false && bad(t('Backup failed'))}
         <span>{boot.device.name}</span>
       </div>}

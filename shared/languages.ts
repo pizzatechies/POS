@@ -45,6 +45,10 @@ Copying products|Inanakili bidhaa|Copie des produits|Copiando productos|A copiar
 Join the shop|Jiunge na duka|Rejoindre le magasin|Unirse a la tienda|Juntar-se à loja|انضم إلى المتجر
 none left in stock|imeisha|plus en stock|sin existencias|sem estoque|نفد من المخزون
 Nothing found for|Hakuna kilichopatikana kwa|Rien trouvé pour|Nada encontrado para|Nada encontrado para|لا توجد نتائج لـ
+Finish with this window first, then scan again.|Maliza na dirisha hili kwanza, kisha changanua tena.|Terminez d’abord avec cette fenêtre, puis scannez à nouveau.|Termine primero con esta ventana y vuelva a escanear.|Termine primeiro com esta janela e leia de novo.|أنهِ هذه النافذة أولاً ثم امسح مرة أخرى.
+That was a barcode. Open the till to sell it.|Huo ulikuwa msimbo pau. Fungua kaunta ili kuiuza.|C’était un code-barres. Ouvrez la caisse pour le vendre.|Eso era un código de barras. Abra la caja para venderlo.|Isso era um código de barras. Abra a caixa para o vender.|كان ذلك باركود. افتح الصندوق لبيعه.
+That item is not on this receipt, or all of it is already coming back.|Bidhaa hiyo haipo kwenye risiti hii, au yote tayari inarudishwa.|Cet article n’est pas sur ce reçu, ou il est déjà entièrement repris.|Ese artículo no está en este recibo o ya se devuelve todo.|Esse artigo não está neste recibo ou já está todo a ser devolvido.|هذا الصنف ليس في هذا الإيصال، أو أن كميته كلها مُرجعة بالفعل.
+Scanner not connected|Kichanganuzi hakijaunganishwa|Lecteur non connecté|Lector no conectado|Leitor não ligado|القارئ غير متصل
 Sale held|Mauzo yamesitishwa|Vente mise en attente|Venta en espera|Venda em espera|تم تعليق البيع
 Customer|Mteja|Client|Cliente|Cliente|العميل
 Discount|Punguzo|Remise|Descuento|Desconto|خصم

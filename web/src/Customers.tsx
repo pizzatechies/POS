@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { api, Dialog, Field, MoneyInput, useCore, useLoad, type Row } from './core.tsx';
+import { useScan } from './scan.ts';
 
 export function CustomerForm({ start, onClose, onDone }: { start: Row; onClose: () => void; onDone: (c: Row) => void }) {
   const { t, s, attempt, can } = useCore(), [c, setC] = useState<Row>({ name: '', phone: '', email: '', card: '', tax_pin: '', credit_limit: 0, ...start }), f = (k: string) => ({ value: c[k] ?? '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setC({ ...c, [k]: e.target.value }) });
+  useScan(({ code }) => setC({ ...c, card: code }));
   return <Dialog title={c.id ? c.name : t('New customer')} onClose={onClose}><form className="form" onSubmit={async (e) => { e.preventDefault(); const r = await attempt(() => api('POST', '/api/customers', c)); if (r) onDone(r); }}>
     <Field label={t('Name')}><input required autoFocus {...f('name')} /></Field><div className="two"><Field label={t('Phone')}><input type="tel" {...f('phone')} /></Field><Field label={t('Points card number')}><input {...f('card')} /></Field><Field label={t('Email')}><input type="email" {...f('email')} /></Field><Field label={s.country === 'KE' ? 'KRA PIN' : t('Tax number')}><input {...f('tax_pin')} /></Field></div>
     {can('customers') && <Field label={`${t('Credit limit')} (${s.currency})`} hint={t('How much this customer may owe the shop. 0 means no credit.')}><MoneyInput value={c.credit_limit} onChange={(v) => setC({ ...c, credit_limit: v ?? 0 })} /></Field>}
@@ -10,6 +12,7 @@ export function CustomerForm({ start, onClose, onDone }: { start: Row; onClose: 
 }
 export function Customers() {
   const { t, plain, s } = useCore(), [q, setQ] = useState(''), [owing, setOwing] = useState(false), list = useLoad<Row[]>(`/api/customers?q=${encodeURIComponent(q)}${owing ? '&owing' : ''}`), [open, setOpen] = useState<string | null>(null), [adding, setAdding] = useState(false);
+  useScan(({ code }) => { setOwing(false); setQ(code); });
   return <div className="page">
     <div className="bar"><h1 className="grow">{t('Customers')}</h1><button className="btn main" onClick={() => setAdding(true)}>{t('New customer')}</button></div>
     <div className="bar"><input className="bare grow" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Name, phone or card')} aria-label={t('Find a customer')} /><div className="tabs"><button aria-pressed={!owing} onClick={() => setOwing(false)}>{t('Everyone')}</button><button aria-pressed={owing} onClick={() => { setOwing(true); setQ(''); }}>{t('Owing money')}</button></div></div>
