@@ -55,7 +55,7 @@ test('a day at the till arrives in order, with who, where, how and why', async (
   await back(s, b.uid, [{ n: 1, qty: 1000 }], { restock: false }); await s.post('/api/shift/close', { counted: 105_000 });
   await ojoDue(s);
   assert.deepEqual(kinds(ojo), ['open', 'sale', 'sale', 'discount', 'cash_drop', 'refund', 'reconcile']);
-  const [open, one, two, disc, drop, ref, count] = ojo.kept().map((l) => l.body), at = new Date(a.at).toISOString(), who = { store_id: 1, register_id: 'T1', cashier: 'Amina' };
+  const [open, one, two, disc, drop, ref, count] = ojo.kept().map(({ body: { idempotency_key, ...body } }) => body), at = new Date(a.at).toISOString(), who = { store_id: 1, register_id: 'T1', cashier: 'Amina' };
   assert.deepEqual(open, { ...who, opening_float: 1000 });
   assert.deepEqual(one, { ...who, kind: 'sale', amount: 120, method: 'cash', receipt_no: 'T1-000001', payment_ref: '', occurred_at: at, items: [] });
   assert.equal(two.method, 'mobile_money', 'the name Ojo matches M-Pesa payments by'); assert.equal(two.payment_ref, 'TLQ7XK2M9A'); assert.equal(two.amount, 100);
@@ -80,6 +80,15 @@ test('closing the app while a sale is on its way does not send it twice', async 
   const { ojo, s: first, restart } = await connected(t), p = await addProduct(first); await ojoDue(first); ojo.slow = 400;
   await sell(first, [{ productId: p.id, qty: 1000 }], 6000, { payments: [{ method: 'card', amount: 2000 }, { method: 'cash', amount: 4000 }] }); const asked = ojo.asked; void first.run.service.ojo.flush(); await until(() => ojo.asked > asked);
   const s = await restart(); ojo.slow = 0; assert.equal(ojo.sales().length, 1); await ojoDue(s); assert.deepEqual(ojo.sales().map((x) => x.receipt_no), ['T1-000001', 'T1-000001-2']);
+});
+test('when the answer gets lost, the same thing is sent again under the same key and counts once', async (t) => {
+  const { ojo, s } = await connected(t), p = await addProduct(s), line = [{ productId: p.id, qty: 1000 }]; await ojoDue(s);
+  ojo.lose = 2; const asked = ojo.asked; await sell(s, line, 6000); await ojoDue(s);
+  assert.equal(ojo.asked - asked, 3); assert.equal(ojo.sales().length, 1); assert.equal((await s.get('/api/ojo')).waiting, 0);
+  // Two equal sales, and the two halves of one, are different things.
+  await sell(s, line, 6000); const two = (await sell(s, line, 6000, { payments: [{ method: 'mobile', amount: 4000, ref: 'TLQ7XK2M9B' }, { method: 'cash', amount: 2000 }] })).data; await back(s, two.uid, [{ n: 1, qty: 1000 }]);
+  await s.post('/api/shift/cash', { amount: -1000, reason: 'Bank' }); await s.post('/api/shift/close', { counted: 0 }); await ojoDue(s);
+  const keys = ojo.kept().map((l) => l.body.idempotency_key); assert.deepEqual(kinds(ojo), ['open', 'sale', 'sale', 'sale', 'sale', 'refund', 'refund', 'cash_drop', 'reconcile']); assert.ok(keys.every((k) => typeof k === 'string' && k.length > 5 && k.length <= 80)); assert.equal(new Set(keys).size, keys.length);
 });
 test('a sale paid two ways is two amounts, and a refund goes back against each', async (t) => {
   const { ojo, s } = await connected(t, { goods: true }), p = await addProduct(s, { sku: 'MILK' });
@@ -113,12 +122,14 @@ test('goods and deliveries are sent only when the owner says so', async (t) => {
   const { ojo, s } = await connected(t), milk = await addProduct(s, { sku: 'MILK', codes: ['6161100600012'] }), kale = await addProduct(s, { name: 'Kale', price: 12000, weighed: true, unit: 'kg', codes: ['4011'] });
   await s.post('/api/stock/receive', { lines: [{ productId: milk.id, qty: 24000 }] }); await sell(s, [{ productId: milk.id, qty: 1000 }], 6000); await ojoDue(s);
   assert.deepEqual(kinds(ojo), ['open', 'sale']); assert.deepEqual(ojo.sales()[0].items, []);
-  await s.put('/api/settings', { ojo: { goods: true } }); ojo.products = new Set(['MILK']);
+  await s.put('/api/settings', { ojo: { goods: true } }); ojo.products = new Set(['MILK', '4011']);
   await s.post('/api/stock/receive', { supplier: 'Brookside', lines: [{ productId: milk.id, qty: 24000 }] }); await s.post('/api/stock/adjust', { productId: milk.id, qty: 2000, kind: 'damage', note: 'Dropped' });
+  await s.post('/api/stock/receive', { lines: [{ productId: kale.id, qty: 12345 }] });
   await sell(s, [{ productId: milk.id, qty: 2000, disc: { kind: 'pct', value: 50 } }, { productId: kale.id, qty: 350 }], 10200); await ojoDue(s);
-  const [inn, out] = ojo.log.filter((l) => l.path === '/api/inventory/movements').map((l) => l.body);
-  assert.deepEqual([inn.sku, inn.kind, inn.quantity], ['MILK', 'receipt', 24]); assert.match(inn.reference, /Brookside, Amina/); assert.deepEqual([out.kind, out.quantity], ['adjustment', -2]); assert.match(out.reference, /damage: Dropped, Amina/);
+  const [inn, out, veg] = ojo.log.filter((l) => l.path === '/api/inventory/movements').map((l) => l.body);
+  assert.deepEqual([inn.sku, inn.kind, inn.quantity], ['MILK', 'receipt', 24]); assert.match(inn.reference, /Brookside, Amina/); assert.deepEqual([out.kind, out.quantity], ['adjustment', -2]); assert.match(out.reference, /damage: Dropped, Amina/); assert.deepEqual([veg.sku, veg.barcode, veg.quantity], ['4011', '4011', 12.345]);
   assert.deepEqual(ojo.sales().at(-2).items, [{ sku: 'MILK', barcode: '6161100600012', name: 'Fresh milk 500ml', quantity: 2, price: 30 }, { sku: '4011', barcode: '4011', name: 'Kale', quantity: 0.35, price: 120 }]);
+  ojo.products = new Set(['MILK']); await sell(s, [{ productId: kale.id, qty: 350 }], 4200); await ojoDue(s);
   // Ojo holds a sale with a product it does not know. That is shown, and is not a failure.
   const st = await s.get('/api/ojo'); assert.equal(st.refused, 0); assert.match(st.notes[0].error, /Unregistered product\(s\): 4011/); assert.equal(st.notes[0].refused, false);
 });

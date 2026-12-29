@@ -69,8 +69,6 @@ Good to know:
 
 - Use the same staff names in both, so Ojo Sentinels can match people.
 - Locking a till or suspending a cashier in Ojo Sentinels does not stop them selling here. Their sales are refused there and listed under **Needs a look**, to send again after unlocking.
-- Ojo Sentinels counts whole units. Goods sold by weight are rounded down there.
-- If the connection drops at the moment Ojo Sentinels answers, that one sale can appear there twice.
 - Let only one of the two report to KRA.
 
 ## KRA eTIMS receipts (Kenya)

@@ -84,16 +84,17 @@ export async function etimsShop(kra: Awaited<ReturnType<typeof fakeKra>>, x: any
 export async function fakeOjo(x: { stores?: number[] } = {}) {
   const log: { path: string; body: any; status: number }[] = [];
   const o = {
-    log, key: 'dev-key-1', stores: x.stores ?? [1], down: false, page: false, plan: 'premium', slow: 0, locked: new Set<string>(), suspended: new Set<string>(), products: null as Set<string> | null, broken: 0, asked: 0, url: '', close: () => { server.closeAllConnections(); server.close(); },
+    log, key: 'dev-key-1', stores: x.stores ?? [1], down: false, page: false, plan: 'premium', slow: 0, locked: new Set<string>(), suspended: new Set<string>(), products: null as Set<string> | null, broken: 0, /** Answers that get lost on the way back. */ lose: 0, asked: 0, url: '', close: () => { server.closeAllConnections(); server.close(); },
     /** What Ojo kept: the calls it accepted, without the ones that only look for stores. */
     kept: () => log.filter((l) => l.status < 300 && l.body), sales: () => log.filter((l) => l.status < 300 && l.path === '/api/transactions').map((l) => l.body),
   };
+  const known = new Map<string, [number, any]>();
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     o.asked++;
     if (o.down) return void req.socket.destroy();
     if (o.page) { res.setHeader('Content-Type', 'text/html'); return void res.end('<h1>Sign in to the Wi-Fi</h1>'); }
-    const body = raw ? JSON.parse(raw) : null, path = req.url!, send = (status: number, data: any) => { log.push({ path, body, status }); res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); };
+    const body = raw ? JSON.parse(raw) : null, path = req.url!, send = (status: number, data: any) => { const key = body?.idempotency_key, again = known.get(key); if (again) [status, data] = again; else log.push({ path, body, status }); if (key && status < 300) known.set(key, [status, data]); if (body?.cashier && o.lose) { o.lose--; return void req.socket.destroy(); } res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)); };
     if (req.headers['x-api-key'] !== o.key) return send(401, { detail: 'invalid or expired token' });
     if (path === '/api/auth/me') return send(200, { id: 7, username: 'device.till.ab12', full_name: 'Tills', role: 'device', store_id: null, business: 'main' });
     if (o.plan === 'basic' && path.startsWith('/api/revenue')) return send(402, { detail: 'Revenue Integrity is not part of the Basic plan.', feature: 'revenue' });
@@ -104,7 +105,7 @@ export async function fakeOjo(x: { stores?: number[] } = {}) {
     if (o.suspended.has(body.cashier)) return send(403, { detail: `${body.cashier} is suspended.` });
     if (o.slow) await new Promise((r) => setTimeout(r, o.slow));
     const id = log.length + 1, unknown = body.kind === 'sale' && o.products ? (body.items ?? []).filter((i: any) => !o.products!.has(i.sku)) : [];
-    if (path === '/api/inventory/movements') return !Number.isInteger(body.quantity) ? send(422, { detail: [{ msg: 'Input should be a valid integer' }] }) : o.products && !o.products.has(body.sku) ? send(404, { detail: `product ${body.sku} not found` }) : send(201, { id });
+    if (path === '/api/inventory/movements') return o.products && !o.products.has(body.sku) ? send(404, { detail: `product ${body.sku} not found` }) : send(201, { id });
     if (unknown.length) return send(202, { id, status: 'held', status_note: `Unregistered product(s): ${unknown.map((i: any) => i.sku).join(', ')}.` });
     send(201, { id, status: 'completed', status_note: '' });
   }).listen(0, '127.0.0.1');

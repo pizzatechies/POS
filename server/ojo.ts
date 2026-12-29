@@ -81,8 +81,9 @@ export class Ojo {
       for (let row; !this.ended && this.on && (row = db.get("SELECT * FROM ojo WHERE state='waiting' ORDER BY id LIMIT 1"));) {
         let note: string | null = null, state = 'sent';
         try {
-          for (const c of this.calls(row.kind, row.uid).slice(row.step)) {
-            note = (await this.tell(c, row.id)) || note;
+          for (const [step, c] of [...this.calls(row.kind, row.uid).entries()].slice(row.step)) {
+            // When an answer gets lost, the same thing goes out again. Its key tells Ojo Sentinels not to count it twice.
+            note = (await this.tell(c, row.id, `${row.kind}:${row.uid}:${step}`)) || note;
             db.run('UPDATE ojo SET step=step+1 WHERE id=?', row.id);
             if (this.ended) return;
           }
@@ -98,8 +99,8 @@ export class Ojo {
     }
   }
   /** Returns what Ojo Sentinels remarked, such as a sale it is holding for the owner. */
-  private async tell(c: Call, id: number): Promise<string | null> {
-    const { status, data, detail } = await this.ask('POST', c.path, { store_id: this.cfg.store, ...c.body });
+  private async tell(c: Call, id: number, key: string): Promise<string | null> {
+    const { status, data, detail } = await this.ask('POST', c.path, { store_id: this.cfg.store, idempotency_key: key, ...c.body });
     // Held (202) and blocked (409) sales are on Ojo's books, waiting for the owner there.
     if ([200, 201, 202, 409].includes(status) && data?.id) return status === 202 || status === 409 ? data.detail ?? data.status_note ?? null : null;
     if (status === 402 && c.extra) return null;
@@ -175,10 +176,10 @@ export class Ojo {
 
   private stock(uid: string): Call[] {
     const [at, id] = uid.split('-').map(Number), m = this.app.db.get('SELECT m.*, p.sku FROM stock_move m JOIN product p ON p.id=m.product_id WHERE m.id=? AND m.at=?', id, at);
-    const sku = m && (m.sku ?? this.barcode(m.product_id)), quantity = m ? Math.round(m.qty / 1000) : 0; // Ojo counts whole units only.
+    const barcode = m && this.barcode(m.product_id), sku = m?.sku ?? barcode, quantity = m ? m.qty / 1000 : 0;
     if (!m || !sku || !quantity) return [];
     const inn = m.kind === 'delivery' || m.kind === 'opening', why = inn ? [m.ref ?? 'opening stock', m.supplier] : [m.note ? `${m.kind}: ${m.note}` : m.kind];
-    return [{ path: STOCK, body: { sku, kind: inn && quantity > 0 ? 'receipt' : 'adjustment', quantity, reference: cut([...why, m.staff_name].filter(Boolean).join(', '), 120) } }];
+    return [{ path: STOCK, body: { sku, barcode, kind: inn && quantity > 0 ? 'receipt' : 'adjustment', quantity, reference: cut([...why, m.staff_name].filter(Boolean).join(', '), 120) } }];
   }
 
   /** For Settings: what is waiting, and what Ojo Sentinels had something to say about. */

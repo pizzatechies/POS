@@ -172,7 +172,7 @@ export function routes(v: Service): Route[] {
   return list;
 }
 const HANDLED = Symbol();
-let VERSION = '1.1.0';
+let VERSION = '1.1.1';
 export const setVersion = (s: string) => { VERSION = s; };
 
 function status(v: Service) {
