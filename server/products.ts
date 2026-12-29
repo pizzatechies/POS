@@ -1,6 +1,6 @@
 import type { Row } from './db.ts';
 import { type App, type Staff, fail } from './app.ts';
-import { addJob } from './jobs.ts';
+import { addJob, tellOjo } from './jobs.ts';
 import { codesFrom } from '../shared/scanner.ts';
 import type { ScaleRule } from '../shared/settings.ts';
 
@@ -127,7 +127,9 @@ export function saveProduct(app: App, p: ProductIn, staff?: Staff | null) {
 export function moveStock(app: App, productId: number, qty: number, kind: string, x: { ref?: string; cost?: number; supplier?: string; note?: string; staff?: Staff | null; staffName?: string; at?: number } = {}) {
   if (!qty) return;
   app.db.run('UPDATE product SET stock=stock+?, rev=? WHERE id=?', qty, app.db.rev(), productId);
-  app.db.insert('stock_move', { at: x.at ?? app.now(), product_id: productId, qty, kind, ref: x.ref, cost: x.cost, supplier: x.supplier, note: x.note, staff_name: x.staff?.name ?? x.staffName });
+  const at = x.at ?? app.now(), id = app.db.insert('stock_move', { at, product_id: productId, qty, kind, ref: x.ref, cost: x.cost, supplier: x.supplier, note: x.note, staff_name: x.staff?.name ?? x.staffName }).lastInsertRowid;
+  // Ojo Sentinels takes sold and returned goods off the receipts themselves.
+  if (app.settings.ojo.goods && kind !== 'sale' && kind !== 'return') tellOjo(app, 'stock', at, `${at}-${id}`);
 }
 
 /** A delivery from a supplier: adds stock and moves the cost price to the weighted average. */

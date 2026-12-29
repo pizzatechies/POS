@@ -98,6 +98,8 @@ export function Footer() {
       {boot.me && <div className="state" role="status">
         {boot.mode === 'till' && (status.sync?.ok === false ? bad(`${t('Shop computer is off. Sales are saved here')}${status.unsent ? ` (${status.unsent})` : ''}`) : status.sync?.loading ? <span>{t('Copying products')} {Math.round((status.sync.loading / Math.max(1, status.sync.of)) * 100)}%</span> : <span>{t('Connected to the shop computer')}</span>)}
         {e?.on && (e.rejected ? bad(`${t('KRA refused')} ${e.rejected}`) : e.waiting ? bad(`${t('Waiting for KRA')}: ${e.waiting}`) : <span>{t('eTIMS ready')}</span>)}
+        {/* Only for people who can change settings: cashiers need not see what the owner's security system is doing. */}
+        {boot.mode === 'shop' && status.ojo?.on && boot.me.perms.includes('settings') && (!status.ojo.ok ? bad(`${t('Waiting for Ojo Sentinels')}: ${status.ojo.waiting}`) : status.ojo.refused ? bad(`${t('Ojo Sentinels refused')} ${status.ojo.refused}`) : <span>{t('Ojo Sentinels connected')}</span>)}
         {status.importing && <span>{t('Importing')} {status.importing.read.toLocaleString()}</span>}
         {scanner.cable && !scanner.on && bad(t('Scanner not connected'))}
         {status.backup?.ok === false && bad(t('Backup failed'))}

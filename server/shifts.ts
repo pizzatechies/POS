@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { Row } from './db.ts';
 import { type App, type Staff, fail } from './app.ts';
+import { tellOjo } from './jobs.ts';
 
 export const openShift = (app: App) => app.db.get('SELECT * FROM shift WHERE till=? AND closed IS NULL ORDER BY opened DESC', app.device.code);
 
 export function startShift(app: App, float: number, staff: Staff) {
   if (openShift(app)) fail('This till is already open.', 409);
   if (!Number.isSafeInteger(float) || float < 0) fail('Check the opening cash.');
-  app.db.insert('shift', { uid: randomUUID(), till: app.device.code, staff_name: staff.name, opened: app.now(), float, synced: app.device.mode === 'till' ? 0 : 1 });
+  const uid = randomUUID(), opened = app.now();
+  app.db.insert('shift', { uid, till: app.device.code, staff_name: staff.name, opened, float, synced: app.device.mode === 'till' ? 0 : 1 });
+  tellOjo(app, 'open', opened, uid);
   return openShift(app);
 }
 export function moveCash(app: App, amount: number, reason: string, staff: Staff) {
@@ -15,8 +18,15 @@ export function moveCash(app: App, amount: number, reason: string, staff: Staff)
   if (!Number.isSafeInteger(amount) || !amount) fail('Enter an amount.');
   if (!reason?.trim()) fail('Say what the cash is for.');
   if (amount < 0 && -amount > reportFor(app, { shift: shift!.uid }).expected) fail('There is not that much cash in the drawer.');
-  app.db.insert('cash_move', { uid: randomUUID(), shift_uid: shift!.uid, at: app.now(), amount, reason: reason.trim(), staff_name: staff.name, synced: app.device.mode === 'till' ? 0 : 1 });
+  addMove(app, shift!, amount, reason.trim(), staff);
 }
+function addMove(app: App, shift: Row, amount: number, reason: string, staff: Staff) {
+  const uid = randomUUID(), at = app.now();
+  app.db.insert('cash_move', { uid, shift_uid: shift.uid, at, amount, reason, staff_name: staff.name, synced: app.device.mode === 'till' ? 0 : 1 });
+  tellOjo(app, 'cash', at, uid);
+}
+/** The drawer was opened without a sale. Kept as a movement of nothing, for Ojo Sentinels. Reports leave it out. */
+export function noteDrawer(app: App, staff: Staff) { const shift = openShift(app); if (shift && app.settings.ojo.on) addMove(app, shift, 0, 'Drawer opened without a sale', staff); }
 /** The X report while a till is open; frozen as the Z report when it closes. Contents follow TIS specification 15.1 and 16.1. */
 export function reportFor(app: App, by: { shift: string }): Row {
   const db = app.db, s = app.settings, shift = db.get('SELECT * FROM shift WHERE uid=?', by.shift) ?? fail('That cash-up is not on this computer.', 404);
@@ -30,7 +40,7 @@ export function reportFor(app: App, by: { shift: string }): Row {
   const payments = db.all(`SELECT p.label, p.kind, sum(CASE WHEN s.kind='sale' THEN p.amount ELSE 0 END) sales, sum(CASE WHEN s.kind='refund' THEN p.amount ELSE 0 END) refunds
     FROM payment p JOIN sale s ON s.uid=p.sale_uid WHERE s.shift_uid=? GROUP BY p.method ORDER BY 3 DESC`, by.shift);
   const cash = payments.filter((p) => p.kind === 'cash').reduce((a, p) => a + p.sales - p.refunds, 0);
-  const moves = db.all('SELECT at,amount,reason,staff_name FROM cash_move WHERE shift_uid=? ORDER BY at', by.shift);
+  const moves = db.all('SELECT at,amount,reason,staff_name FROM cash_move WHERE shift_uid=? AND amount<>0 ORDER BY at', by.shift);
   const moved = moves.reduce((a, m) => a + m.amount, 0);
   return {
     shop: s.shop.name, taxId: s.etims.pin || s.shop.taxId, till: shift!.till, staff: shift!.staff_name, opened: shift!.opened, closed: shift!.closed, at: app.now(), float: shift!.float,
@@ -45,6 +55,7 @@ export function closeShift(app: App, counted: number) {
   app.db.tx(() => {
     app.db.update('shift', shift!.uid, { closed: app.now(), counted, synced: app.device.mode === 'till' ? 0 : 1 }, 'uid');
     app.db.update('shift', shift!.uid, { report: { ...reportFor(app, { shift: shift!.uid }), no: app.db.next('z') } }, 'uid');
+    tellOjo(app, 'close', shift!.opened, shift!.uid);
   });
   return JSON.parse(app.db.get('SELECT report FROM shift WHERE uid=?', shift!.uid)!.report);
 }

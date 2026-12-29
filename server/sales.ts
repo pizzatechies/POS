@@ -1,6 +1,7 @@
 import type { Row } from './db.ts';
 import { type App, type Staff, fail } from './app.ts';
 import type { Auth } from './auth.ts';
+import { tellOjo } from './jobs.ts';
 import { getProduct, moveStock, readScaleLabel, scan } from './products.ts';
 import { openShift } from './shifts.ts';
 import { cashRound, priceCart, type Discount, type Totals } from '../shared/calc.ts';
@@ -132,6 +133,8 @@ export function checkout(app: App, auth: Auth, input: CheckoutIn, staff: Staff, 
 export function record(app: App, b: SaleBundle): boolean {
   if (app.db.get('SELECT 1 FROM sale WHERE uid=?', b.sale.uid)) return false;
   app.db.insert('sale', b.sale);
+  // Ojo Sentinels checks a refund against its sale, so a sale from before it was connected is sent along first.
+  tellOjo(app, 'sale', b.sale.at, ...(b.sale.ref_uid ? [b.sale.ref_uid] : []), b.sale.uid);
   const sign = b.sale.kind === 'refund' ? -1 : 1, at = b.sale.at, ref = b.sale.no;
   for (const i of b.items) {
     app.db.insert('sale_item', i);

@@ -3,6 +3,12 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+/** What Ojo Sentinels is told. Rows stay after they are sent, so going back to a backup does not send them twice. */
+const OJO = `
+CREATE TABLE ojo(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, uid TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'waiting', error TEXT, UNIQUE(kind, uid));
+CREATE INDEX ojo_waiting ON ojo(id) WHERE state = 'waiting';
+CREATE INDEX ojo_note ON ojo(id) WHERE error IS NOT NULL;
+`;
 const SCHEMA = `
 CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
 CREATE TABLE secret(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
@@ -57,7 +63,7 @@ CREATE INDEX account_move_customer ON account_move(customer_id, id);
 CREATE TABLE expense(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, category TEXT NOT NULL, amount INTEGER NOT NULL, note TEXT, staff_name TEXT);
 CREATE INDEX expense_at ON expense(at);
 CREATE TABLE job(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, uid TEXT NOT NULL, payload TEXT NOT NULL, due INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, error TEXT, UNIQUE(kind, uid));
-CREATE TABLE till(id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE, token TEXT NOT NULL, seen INTEGER, active INTEGER NOT NULL DEFAULT 1);
+${OJO}CREATE TABLE till(id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE, token TEXT NOT NULL, seen INTEGER, active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE kra_class(code TEXT PRIMARY KEY, name TEXT NOT NULL, level INTEGER, tax TEXT) WITHOUT ROWID;
 `;
 
@@ -85,8 +91,9 @@ export class Db {
     // FULL: a finished sale survives a power cut.
     this.raw.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=5000;');
     const version = (this.raw.prepare('PRAGMA user_version').get() as Row).user_version;
-    if (version === 0) this.raw.exec(`BEGIN; ${SCHEMA} PRAGMA user_version=1; COMMIT;`);
-    else if (version > 1) throw new Error('This data was saved by a newer version of Pizza POS. Update the app to open it.');
+    if (version === 0) this.raw.exec(`BEGIN; ${SCHEMA} PRAGMA user_version=2; COMMIT;`);
+    else if (version === 1) this.raw.exec(`BEGIN; ${OJO} PRAGMA user_version=2; COMMIT;`);
+    else if (version > 2) throw new Error('This data was saved by a newer version of Pizza POS. Update the app to open it.');
     this.raw.exec("CREATE VIRTUAL TABLE temp.product_words USING fts5vocab('main', 'product_fts', 'row')");
     if (kept) this.wentBack(kept);
   }
@@ -97,6 +104,8 @@ export class Db {
       const db = new DatabaseSync(kept);
       for (const r of db.prepare("SELECT k,v FROM meta WHERE k IN ('receipt','till','kraInvoice','kraStock','settings')").all() as Row[]) old[r.k] = JSON.parse(r.v);
       db.close();
+      this.raw.prepare('ATTACH ? AS old').run(kept);
+      try { this.raw.exec("INSERT INTO ojo(kind,uid,step,state,error) SELECT kind,uid,step,state,error FROM old.ojo WHERE state<>'waiting' ON CONFLICT(kind,uid) DO UPDATE SET step=excluded.step, state=excluded.state, error=excluded.error"); } finally { this.raw.exec('DETACH old'); }
     } catch { /* A missing or damaged old file is a good reason to restore. */ }
     const unit = (s: any) => JSON.stringify([s?.etims?.pin, s?.etims?.branch, s?.etims?.env]), same = unit(old.settings) === unit(this.meta('settings'));
     this.tx(() => {

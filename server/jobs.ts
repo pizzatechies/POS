@@ -5,6 +5,11 @@ import type { App } from './app.ts';
 export function addJob(app: App, kind: string, uid: string, payload: Row) {
   app.db.insert('job', { kind, uid, payload, due: app.now() }, 'INSERT OR IGNORE');
 }
+/** Notes something for Ojo Sentinels, once each, if the owner has connected it. Only the shop computer reports, and nothing from before it was switched on. */
+export function tellOjo(app: App, kind: 'sale' | 'cash' | 'open' | 'close' | 'stock', at: number, ...uids: string[]) {
+  const o = app.settings.ojo;
+  if (o.on && at >= o.from && app.device.mode === 'shop') for (const uid of uids) app.db.insert('ojo', { kind, uid }, 'INSERT OR IGNORE');
+}
 export class Jobs {
   app: App; handlers: Record<string, (payload: Row) => Promise<void>>;
   private busy = false;

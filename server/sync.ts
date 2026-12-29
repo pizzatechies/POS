@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { Row } from './db.ts';
 import { type App, ApiError, fail } from './app.ts';
+import { tellOjo } from './jobs.ts';
 import { record, type SaleBundle } from './sales.ts';
 
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
@@ -55,7 +56,9 @@ export class ShopSide {
   take(till: Row, body: { sales?: SaleBundle[]; shifts?: Row[]; moves?: Row[] }) {
     const db = this.app.db, fresh: string[] = [];
     db.tx(() => {
-      for (const b of body.sales ?? []) {
+      // In the order things happened, because Ojo Sentinels checks each cash-up against the sales before it.
+      const steps: [number, () => void][] = [];
+      for (const b of body.sales ?? []) steps.push([b.sale.at, () => {
         const sale: Row = { ...pick(b.sale, SALE), till: till.code, synced: 1, sig_state: this.app.settings.etims.on && this.app.settings.etims.ready ? 'pending' : 'none' };
         if (b.sale.sig_state === 'signed' && b.sale.sig) {
           // Sent again after this computer went back to a backup. KRA has it already, so its signature is kept.
@@ -63,9 +66,13 @@ export class ShopSide {
           if (b.sale.invc_no > db.meta('kraInvoice', 0)) db.setMeta('kraInvoice', b.sale.invc_no);
         } else if (sale.kind === 'refund' && db.get('SELECT sig_state FROM sale WHERE uid=?', sale.ref_uid)?.sig_state !== 'signed') sale.sig_state = 'none';
         if (record(this.app, { sale, items: b.items.map((i) => pick(i, ITEM)), payments: b.payments.map((p) => pick(p, PAY)) })) fresh.push(sale.uid);
+      }]);
+      for (const m of body.moves ?? []) steps.push([m.at, () => { db.insert('cash_move', { ...pick(m, MOVE), synced: 1 }, 'INSERT OR IGNORE'); tellOjo(this.app, 'cash', m.at, m.uid); }]);
+      for (const s of body.shifts ?? []) {
+        steps.push([s.opened, () => { db.insert('shift', { ...pick(s, SHIFT), till: till.code, synced: 1 }, 'INSERT OR REPLACE'); tellOjo(this.app, 'open', s.opened, s.uid); }]);
+        if (s.closed) steps.push([s.closed, () => tellOjo(this.app, 'close', s.opened, s.uid)]);
       }
-      for (const s of body.shifts ?? []) db.insert('shift', { ...pick(s, SHIFT), till: till.code, synced: 1 }, 'INSERT OR REPLACE');
-      for (const m of body.moves ?? []) db.insert('cash_move', { ...pick(m, MOVE), synced: 1 }, 'INSERT OR IGNORE');
+      for (const [, run] of steps.sort((a, b) => a[0] - b[0])) run();
     });
     return fresh;
   }
@@ -108,7 +115,10 @@ export class TillSide {
   private async send() {
     const db = this.app.db;
     for (;;) {
-      const uids = db.all('SELECT uid FROM sale WHERE synced=0 ORDER BY at LIMIT 50').map((r) => r.uid), shifts = db.all('SELECT * FROM shift WHERE synced=0'), moves = db.all('SELECT * FROM cash_move WHERE synced=0');
+      const next = db.all('SELECT uid,at FROM sale WHERE synced=0 ORDER BY at LIMIT 50'), uids = next.map((r) => r.uid);
+      // While more sales are waiting, cash-ups and cash movements from after this batch wait too, so everything arrives in order.
+      const upTo = next.length < 50 ? Number.MAX_SAFE_INTEGER : next[49].at;
+      const shifts = db.all('SELECT * FROM shift WHERE synced=0 AND coalesce(closed,opened)<=?', upTo), moves = db.all('SELECT * FROM cash_move WHERE synced=0 AND at<=?', upTo);
       const waiting = db.all("SELECT uid FROM sale WHERE synced=1 AND sig_state IN ('pending','rejected') LIMIT 100").map((r) => r.uid);
       if (!uids.length && !shifts.length && !moves.length && !waiting.length) return;
       const sales = uids.map((uid) => ({ sale: db.get('SELECT * FROM sale WHERE uid=?', uid), items: db.all('SELECT * FROM sale_item WHERE sale_uid=?', uid), payments: db.all('SELECT * FROM payment WHERE sale_uid=?', uid) }));

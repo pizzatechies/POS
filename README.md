@@ -53,6 +53,26 @@ Scanners that only offer the USB "HID POS" or "OPOS" mode have to be switched to
 
 Pizza POS can keep the points itself, or use the supermarket's existing system: **Settings, Points, Another points system**. The other system needs a web API that can look up a card, add points and use points. Enter its address, key and paths, then **Test the connection**. `{{card}}`, `{{points}}`, `{{amount}}` and `{{receipt}}` are filled in. Points earned during an outage are queued and sent later, each with an `Idempotency-Key` so a repeat can be ignored.
 
+## Ojo Sentinels
+
+Optional. Pizza POS works the same with or without it. When connected, [Ojo Sentinels](https://ojosentinels.dpdns.org) checks what happens at the tills for theft and missing cash.
+
+1. In Ojo Sentinels: **Setup, Stores**, add the store. Then **Setup, Devices & integrations**, add a device called Pizza POS and copy its key.
+2. In Pizza POS: **Settings, Ojo Sentinels**, paste the key, **Connect**.
+3. Once your products are in Ojo Sentinels with the same codes or barcodes, turn on **Also send the goods**. Before that, Ojo Sentinels would hold every sale that has a product it does not know.
+
+**What is sent:** each sale, refund and discount with the cashier, till and payment (and the M-Pesa code), cash taken out, the drawer opened without a sale, and the opening and closing of each till. With goods on: the goods on each receipt, deliveries and stock changes. Refunds carry the customer's card number, or their name if they have no card.
+
+**When it cannot be reached**, selling carries on. Everything is kept on the shop computer and sent later, in order. Sales from before it was switched on are not sent, except one that is refunded afterwards.
+
+Good to know:
+
+- Use the same staff names in both, so Ojo Sentinels can match people.
+- Locking a till or suspending a cashier in Ojo Sentinels does not stop them selling here. Their sales are refused there and listed under **Needs a look**, to send again after unlocking.
+- Ojo Sentinels counts whole units. Goods sold by weight are rounded down there.
+- If the connection drops at the moment Ojo Sentinels answers, that one sale can appear there twice.
+- Let only one of the two report to KRA.
+
 ## KRA eTIMS receipts (Kenya)
 
 **Before live use, Pizza Technologies must be certified by KRA as a third-party integrator**, or the shop must be approved to integrate its own system. Start at the eTIMS portal; the contact is timsupport@kra.go.ke.

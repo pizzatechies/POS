@@ -47,6 +47,8 @@ export const defaults = {
     pin: '', branch: '00', serial: '', offline: 'stop' as 'stop' | 'later', taxable: 'inclusive' as 'inclusive' | 'net',
     itemClass: '', kraLogo: '', cuId: '', taxpayer: '', ready: false,
   },
+  /** Ojo Sentinels, the store security system by Pizza Technologies. Its key is kept apart from the settings. */
+  ojo: { on: false, url: 'https://ojosentinels.dpdns.org', store: 0, goods: false, from: 0 },
   roles: [
     { id: 'admin', name: 'Owner', perms: Object.keys(PERMS) as Perm[] },
     { id: 'manager', name: 'Manager', perms: ['sell', 'discount', 'price', 'refund', 'drawer', 'cash', 'products', 'stock', 'customers', 'reports'] },

@@ -5,15 +5,16 @@ import { Etims } from './etims.ts';
 import { Importer } from './importer.ts';
 import { addJob, Jobs } from './jobs.ts';
 import { Loyalty } from './loyalty.ts';
+import { Ojo } from './ojo.ts';
 import { ShopSide, TillSide } from './sync.ts';
 import { checkout, getSale, refund, type CheckoutIn, type RefundIn } from './sales.ts';
 
 /** Ties a sale to everything around it: the shop computer, KRA and the points system. */
 export class Service {
-  app: App; auth: Auth; etims: Etims; loyalty: Loyalty; jobs: Jobs; importer: Importer; shop: ShopSide; till: TillSide;
+  app: App; auth: Auth; etims: Etims; loyalty: Loyalty; ojo: Ojo; jobs: Jobs; importer: Importer; shop: ShopSide; till: TillSide;
   constructor(dir: string) {
     this.app = new App(dir);
-    this.auth = new Auth(this.app); this.etims = new Etims(this.app); this.loyalty = new Loyalty(this.app);
+    this.auth = new Auth(this.app); this.etims = new Etims(this.app); this.loyalty = new Loyalty(this.app); this.ojo = new Ojo(this.app);
     this.importer = new Importer(this.app); this.shop = new ShopSide(this.app); this.till = new TillSide(this.app);
     this.jobs = new Jobs(this.app, { 'kra-stock': (p) => this.etims.stock(p), points: (p) => this.loyalty.earn(p) });
   }

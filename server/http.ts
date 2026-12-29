@@ -26,7 +26,7 @@ interface Route { method: string; re: RegExp; keys: string[]; perm?: Perm; open?
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 export function routes(v: Service): Route[] {
-  const { app, auth, etims, shop, till } = v, list: Route[] = [];
+  const { app, auth, etims, ojo, shop, till } = v, list: Route[] = [];
   /** shop: only the shop computer can answer, so a till passes it on. fallback: a till answers from its own copy if it must. */
   const on = (at: string, x: Partial<Route>, run: Route['run']) => {
     const [method, path] = at.split(' '), keys: string[] = [];
@@ -59,7 +59,7 @@ export function routes(v: Service): Route[] {
   on('POST /api/shift/open', { perm: 'cash' }, (c) => H.startShift(app, c.body.float, c.staff));
   on('POST /api/shift/cash', { perm: 'cash' }, (c) => { H.moveCash(app, c.body.amount, c.body.reason, c.staff); return {}; });
   on('POST /api/shift/close', { perm: 'cash' }, (c) => H.closeShift(app, c.body.counted));
-  on('POST /api/drawer', {}, async (c) => { auth.allow(c.staff, 'drawer', c.body.approvals); if (!canPrintDirect(app)) fail('The cash drawer opens through a network or cable receipt printer. Set one up in Settings, Printer.'); await kickDrawer(app); auth.spend(c.body.approvals); return {}; });
+  on('POST /api/drawer', {}, async (c) => { auth.allow(c.staff, 'drawer', c.body.approvals); if (!canPrintDirect(app)) fail('The cash drawer opens through a network or cable receipt printer. Set one up in Settings, Printer.'); await kickDrawer(app); H.noteDrawer(app, c.staff); auth.spend(c.body.approvals); return {}; });
   on('POST /api/print', {}, async (c) => {
     const s = S.getSale(app, c.body.uid) ?? fail('That receipt is not on this computer.', 404), t = wordsFor(app.settings);
     if (s!.sig_state !== 'none' && s!.sig_state !== 'signed' && app.settings.etims.offline === 'stop') fail('KRA has not signed this receipt yet, so it cannot be printed.', 409);
@@ -137,6 +137,11 @@ export function routes(v: Service): Route[] {
   office('PUT /api/settings', 'settings', (c) => saveSettings(v, c.body, c.staff));
   office('PUT /api/loyalty/key', 'settings', (c) => { app.db.setSecret('loyaltyKey', String(c.body.key ?? '')); return {}; });
   office('POST /api/loyalty/test', 'settings', async (c) => (await v.loyalty.member(String(c.body.card))) ?? fail('The points system answered, but it does not know that card.', 404));
+  office('GET /api/ojo', 'settings', () => ojo.report());
+  office('POST /api/ojo/connect', 'settings', (c) => ojo.connect(c.body));
+  office('POST /api/ojo/on', 'settings', (c) => { ojo.turnOn(!!c.body.on); return {}; });
+  office('POST /api/ojo/again', 'settings', () => { ojo.again(); return {}; });
+  office('POST /api/ojo/clear', 'settings', () => { ojo.clear(); return {}; });
   office('GET /api/tills', 'settings', () => ({ tills: app.db.all('SELECT id,name,code,seen FROM till WHERE active=1'), share: app.device.share, addresses: addresses(app.status.port) }));
   office('POST /api/tills/code', 'settings', () => shop.newCode());
   office('DELETE /api/tills/:id', 'settings', (c) => { app.db.run('UPDATE till SET active=0 WHERE id=?', Number(c.p.id)); return {}; });
@@ -167,7 +172,7 @@ export function routes(v: Service): Route[] {
   return list;
 }
 const HANDLED = Symbol();
-let VERSION = '1.0.0';
+let VERSION = '1.1.0';
 export const setVersion = (s: string) => { VERSION = s; };
 
 function status(v: Service) {
@@ -175,12 +180,14 @@ function status(v: Service) {
   return {
     ...rest, mode: app.device.mode, unsent: n('SELECT count(*) n FROM sale WHERE synced=0'),
     etims: { on: app.settings.etims.on, ...app.status.etims, waiting: n("SELECT count(*) n FROM sale WHERE sig_state='pending'"), rejected: n("SELECT count(*) n FROM sale WHERE sig_state='rejected'") },
+    ojo: v.ojo.counts(),
     importing: v.importer.progress?.state === 'running' ? v.importer.progress : null,
   };
 }
 function saveSettings(v: Service, patch: Partial<Settings>, staff: Staff) {
   const s = v.app.settings, next = { ...s, ...patch };
   if ('etims' in patch) next.etims = { ...s.etims, offline: patch.etims!.offline, taxable: patch.etims!.taxable, itemClass: patch.etims!.itemClass, kraLogo: patch.etims!.kraLogo };
+  if ('ojo' in patch) next.ojo = { ...s.ojo, goods: !!patch.ojo!.goods };
   if (!next.shop.name.trim()) fail('Give the shop a name.');
   if (!next.taxes.length || next.taxes.some((t) => !t.code.trim() || !(t.rate >= 0 && t.rate <= 100)) || new Set(next.taxes.map((t) => t.code)).size !== next.taxes.length) fail('Each tax needs its own label and a rate between 0 and 100.');
   if (!next.taxes.some((t) => t.code === next.defaultTax)) next.defaultTax = next.taxes[0].code;

@@ -26,9 +26,10 @@ export async function start(x: { dir: string; web: string; port?: number; host?:
   const timers = [
     every(2000, () => service.till.active && service.till.tick()),
     every(5000, () => app.device.mode === 'shop' && service.jobs.run()),
+    every(5000, () => service.ojo.flush()),
     every(8000, () => app.device.mode === 'shop' && service.etims.flush()),
     every(600_000, () => app.device.mode === 'shop' && app.settings.backup.on && app.now() - app.db.meta('lastBackup', 0) > 20 * 3600_000 && backupNow(app)),
   ];
   if (!x.quiet) console.log(`Pizza POS ${pkg.version} is running at http://127.0.0.1:${app.status.port}`);
-  return { service, port: app.status.port, url: `http://127.0.0.1:${app.status.port}`, close: async () => { timers.forEach(clearInterval); await stop(); app.db.close(); } };
+  return { service, port: app.status.port, url: `http://127.0.0.1:${app.status.port}`, close: async () => { timers.forEach(clearInterval); await service.ojo.finish(); await stop(); app.db.close(); } };
 }
